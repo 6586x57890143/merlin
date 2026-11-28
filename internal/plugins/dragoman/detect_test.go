@@ -31,7 +31,7 @@ var english = []string{
 }
 
 var notEnglish = []string{
-	"het is echt niet normaal", "`gaat hij in t engels reageren. L reply`", "```\nik ga morgen naar de winkel\n```", "ik ga morgen naar de winkel", "waarom doe je dat", "dat klopt niet", "ja maar hoe dan",
+	"chetori dadash khoobi", "nemidonam chera inja hastam", "kheili khoob bood merci", "yaar kya kar raha hai", "mujhe nahi pata bhai", "het is echt niet normaal", "`gaat hij in t engels reageren. L reply`", "```\nik ga morgen naar de winkel\n```", "ik ga morgen naar de winkel", "waarom doe je dat", "dat klopt niet", "ja maar hoe dan",
 	"ich weiß nicht was du meinst", "das ist mir egal", "je ne sais pas pourquoi", "c'est pas moi qui ai fait ça",
 	"no sé qué hacer ahora", "pero eso es muy caro", "eu não sei o que você quer", "non so che cosa fare", "nie wiem co to jest",
 	"jag vet inte vad det är", "jeg ved ikke hvad det er", "en tiedä mitä se on, mutta joo", "bu ne demek, çok güzel bir şey",
