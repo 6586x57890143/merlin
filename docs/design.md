@@ -872,6 +872,8 @@ A message in another language is replaced with its English, under its author's n
 
 There is no `why` command: the footer already says why.
 
+**Romanized languages are tabled by hand.** Finglish and Hinglish are how many members write Persian and Hindi or Urdu, and no corpus the tables were counted from has them, so they reached the model only as unknown words, if at all. The prompt says a language in Latin letters is still that language. A candidate the model turns down is logged at Info with its message ID, because that is where a miss is found.
+
 **Code formatting is not code.** Everything in backticks was masked at first, so a message written entirely in a `span` was nothing but a token and was never translated. Members use backticks for the look of it. Now only a block that names its language is code; the rest is translated and the prompt keeps the backticks and leaves commands alone.
 
 **A reply takes its language from what it answers.** A one-word answer ("Zwartjoekel") has no evidence of its own, and the author's own last language was the only hint the gate took. The message it replies to is in hand, so `leaning` reads it, and a reply whose every word is unknown and none English is asked about. English replies to Dutch stay free: one English word rules it out.

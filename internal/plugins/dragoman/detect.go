@@ -76,6 +76,19 @@ var functionWords = wordTable(map[string]string{
 	"sw": `hii sana nini kuwa hapana yangu kwa ndiyo`,
 	"cy": `mae dw i'n ddim beth sut rydw`,
 	"ga": `tá níl agus bhí conas cad`,
+	// Languages members write in Latin letters though their own script is
+	// another (Finglish, Hinglish): no corpus has them, so these are by hand,
+	// less every word English or another table's English already has.
+	"fa": `chera chetori chetor khoobi khubi khob khoob kheili kheyli kheily mikham mikhay mikhai mikonam mikoni
+		mikone nemidonam nemidoonam midonam midoonam daram dari hastam hasti nist nistam bashe baraye vali chon
+		inja injast oonja unja alan emruz farda dige aslan faghat hamun chikar koja kojaei mamnoon mamnun
+		khodafez azizam dadash nemikham berim biya boro bebin begoo chiye chie hichi hich kasi chand vaghan
+		vaghean dorost shode mishe nemishe kardam kardi karde goftam gofti bood boodam raftam rafti khodam
+		khodet shoma oona unha inha hamash behet behem barat baram mage ghablan badan hamishe kheyr areh salam`,
+	"hi": `hai hain nahi kya kyu kyun kaise kaisa kaisi mera meri tera teri mujhe tujhe kuch bahut bohot accha acha
+		theek thik yaar haan matlab karo raha rahi rahe hoga hogi kab kaha kahan abhi sab wala wali aur lekin
+		toh bhi gaya gayi diya liya tum aap woh yeh kyunki chalo pata pta samajh bolo dekh dekho apna apni
+		hamara tumhara kaun koi kisi yahan wahan`,
 }, commonWords)
 
 // commonWords is a line for each language: its code and its commonest words,

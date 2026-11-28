@@ -470,7 +470,11 @@ func (p *Plugin) failed(j job, err error) {
 	case errors.Is(err, errLeave) && j.evidence == strong:
 		// What looks from outside like a miss of the gate's.
 		log.Info("dragoman: left alone, though it looks foreign", "err", err)
-	case errors.Is(err, errLeave), discordguard.Skipped(err):
+	case errors.Is(err, errLeave):
+		// Info, not Debug: a candidate the model turned down is where a
+		// miss is found, and the line is an ID and a reason, never text.
+		log.Info("dragoman: left alone", "err", err)
+	case discordguard.Skipped(err):
 		log.Debug("dragoman: left alone", "err", err)
 	case errors.As(err, &u) && u.Unavailable():
 		log.Info("dragoman: not translated", "err", err)

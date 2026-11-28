@@ -90,6 +90,8 @@ Rules:
 - Never add, explain, censor, soften or drop anything, except as the harm rule says. Rudeness, insults, profanity, dark humour and offensive opinions are not harm: translate them faithfully.
 - Copy every token like ` + tokenOpen + "1" + tokenClose + ` exactly once, where it belongs in the sentence. It stands for a link, a mention or an emoji.
 
+A language written in Latin letters instead of its own script (Persian as Finglish, Hindi or Urdu as Hinglish, Arabic as Arabizi, Russian in transliteration) is that language: translate it, and source is that language's code.
+
 Set translate to false, and text to "", when the message is English (with or without a borrowed word or a quote), when it is a name, a title, lyrics quoted in passing, gibberish, keyboard mashing, laughter or an emoticon, or when you are not sure what it says. Leaving a message alone is always safe.
 
 source is the BCP 47 code of the language the message is in ("nl", "de", "ja"). Add a region only where the wording makes it plain ("pt-BR"). confidence is 0.0 to 1.0: how sure you are of both the language and the meaning.
