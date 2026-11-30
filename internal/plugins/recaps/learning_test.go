@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,11 +27,11 @@ func (s *memStore) Posted(_ context.Context, _, messageID string) (Run, bool, er
 	return Run{}, false, s.err
 }
 
-func (s *memStore) Vote(_ context.Context, _, messageID, userID string, useful *bool, noise []int, _ time.Time) error {
+func (s *memStore) Vote(_ context.Context, _, messageID, userID string, useful *bool, noise []int, _ time.Time) ([]int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
-		return s.err
+		return nil, s.err
 	}
 	if s.votes == nil {
 		s.votes = map[string]map[string]vote{}
@@ -44,13 +43,11 @@ func (s *memStore) Vote(_ context.Context, _, messageID, userID string, useful *
 	if useful != nil {
 		v.useful = useful
 	}
-	for _, n := range noise {
-		if !slices.Contains(v.noise, n) {
-			v.noise = append(v.noise, n)
-		}
+	if noise != nil {
+		v.noise = noise
 	}
 	s.votes[messageID][userID] = v
-	return nil
+	return v.noise, nil
 }
 
 func (s *memStore) Verdicts(context.Context, string, time.Time) ([]Verdict, error) {
@@ -78,8 +75,14 @@ func (s *memStore) Verdicts(context.Context, string, time.Time) ([]Verdict, erro
 	return out, nil
 }
 
-func (s *memStore) SetCandidate(_ context.Context, _, notes string, at time.Time) error {
-	return s.edit(func(c *Config) { c.Candidate, c.ProposedAt = notes, at })
+func (s *memStore) Stamp(_ context.Context, _ string, read Config, at time.Time) (bool, error) {
+	took := false
+	err := s.edit(func(c *Config) {
+		if c.Candidate == "" && c.ProposedAt.Equal(read.ProposedAt) && c.RevisedAt.Equal(read.RevisedAt) {
+			c.ProposedAt, took = at, true
+		}
+	})
+	return took, err
 }
 
 func (s *memStore) Settle(_ context.Context, _, candidate string, adopt bool, at time.Time) (bool, error) {
@@ -347,7 +350,8 @@ func TestTheTriageIsLentAndTaught(t *testing.T) {
 		refs:    map[string]message{"m1": weakOne, "m2": strong, "m3": reply, "m4": aside},
 		cluster: map[string]int{"1": 0, "2": 0, "3": 0, "4": 1},
 	}
-	r.p.teach(context.Background(), guild, pk, recap{highlights: []highlight{{links: []message{strong}}}})
+	hl := recap{highlights: []highlight{{links: []message{strong}}}}
+	r.p.teach(context.Background(), guild, pk, hl, hl, false)
 	if len(r.engine.taught) != 3 || !r.engine.taught[weakOne.text] || !r.engine.taught[reply.text] || r.engine.taught[aside.text] {
 		t.Fatalf("%+v", r.engine.taught)
 	}

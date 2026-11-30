@@ -128,11 +128,17 @@ func (p *Plugin) handleVote(ctx context.Context, ix *core.Ix, customID string) {
 			}
 		}
 	}
-	if err := p.store.Vote(ctx, ix.GuildID, msgID, ix.UserID, useful, noise, p.now()); err != nil {
+	marked, err := p.store.Vote(ctx, ix.GuildID, msgID, ix.UserID, useful, noise, p.now())
+	if err != nil {
 		ix.RespondErr("could not save that", err)
 		return
 	}
-	ix.RespondInfo("thanks", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapThanks, nil))
+	msg := p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapThanks, nil)
+	// A pick replaces the last, so say what stands.
+	if noise != nil {
+		msg += "\n-# " + markedLine(marked)
+	}
+	ix.RespondInfo("thanks", msg)
 	p.learn(ix.GuildID)
 }
 
@@ -158,7 +164,8 @@ func (p *Plugin) learn(guildID string) {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 		defer cancel()
-		if err := p.propose(ctx, guildID); err != nil {
+		// Not yet is most clicks' answer, and not worth a line.
+		if err := p.propose(ctx, guildID); err != nil && !errors.Is(err, errNotYet) {
 			p.log.Info("recaps: notes not proposed", "guild", guildID, "err", err)
 		}
 	}()
@@ -173,7 +180,7 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	if err != nil {
 		return err
 	}
-	now := p.now()
+	now := p.now().Truncate(time.Microsecond)
 	if !cfg.Enabled || cfg.Candidate != "" || (!cfg.ProposedAt.IsZero() && now.Sub(cfg.ProposedAt) < proposeEvery) {
 		return errNotYet
 	}
@@ -214,7 +221,8 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	// The attempt starts the wait, however it ends: a rewrite that fails or
 	// is refused, or recaps that can't be read back, must not be paid for
 	// again on the next click.
-	if err := p.store.SetCandidate(ctx, guildID, "", now); err != nil {
+	// Only from the config as read: a reset meanwhile wins.
+	if took, err := p.store.Stamp(ctx, guildID, cfg, now); err != nil || !took {
 		return err
 	}
 	var b strings.Builder
@@ -361,7 +369,7 @@ var judgeSchema = map[string]any{
 // current notes. It returns the winner and what the extra calls cost; on
 // any failure the champion stands and the candidate waits.
 func (p *Plugin) tournament(ctx context.Context, guildID string, cfg Config, o *outcome, pk packed, champ string) string {
-	now := p.now()
+	now := p.now().Truncate(time.Microsecond)
 	defer func() {
 		// Whatever happened, not again today.
 		if err := p.store.Played(context.WithoutCancel(ctx), guildID, cfg.Candidate, now); err != nil {
@@ -385,9 +393,11 @@ func (p *Plugin) tournament(ctx context.Context, guildID string, cfg Config, o *
 	}
 	// Held to the same check: a champion with nothing postable left would
 	// cost the recap. The rival is posted, and the notes are untouched.
+	// A champion that said quiet of its own accord is an answer, not a
+	// failure, and is judged like any other.
 	if cr, err := parse(champ, pk, o.plan.tier.highlights); err != nil {
 		return rival.Text
-	} else if cr, err = p.publishable(ctx, guildID, cr); err != nil || len(cr.highlights) == 0 {
+	} else if cr, err = p.publishable(ctx, guildID, cr); err != nil || (cr.offered > 0 && len(cr.highlights) == 0) {
 		return rival.Text
 	}
 	// Which is a is a coin's toss: a judge leans to what it reads first.
@@ -444,15 +454,25 @@ func (p *Plugin) due(ctx context.Context, guildID string, cfg Config) bool {
 // touched was not. A highlight links three messages at most, so labelling
 // by link would teach nearly every short reply of a real discussion as
 // noise. Weights only, as there.
-func (p *Plugin) teach(ctx context.Context, guildID string, pk packed, r recap) {
-	covered := map[int]bool{}
-	for _, h := range r.highlights {
-		for _, m := range h.links {
-			if c, ok := pk.cluster[m.id]; ok {
-				covered[c] = true
+//
+// posted is what was shown, which alone says "worth it"; written is all the
+// model wrote, before fit. "Not worth it" is only said of a conversation the
+// model saw and wrote nothing about, and only when it had room for more
+// (capped is a recap at its tier's highlight limit): a topic cut for length,
+// or crowded out, is unknown, not noise.
+func (p *Plugin) teach(ctx context.Context, guildID string, pk packed, posted, written recap, capped bool) {
+	clusters := func(r recap) map[int]bool {
+		out := map[int]bool{}
+		for _, h := range r.highlights {
+			for _, m := range h.links {
+				if c, ok := pk.cluster[m.id]; ok {
+					out[c] = true
+				}
 			}
 		}
+		return out
 	}
+	shown, mentioned := clusters(posted), clusters(written)
 	// In the order sent, so which ones teach doesn't depend on map order.
 	n := 0
 	for i := 1; i <= len(pk.refs); i++ {
@@ -460,11 +480,20 @@ func (p *Plugin) teach(ctx context.Context, guildID string, pk packed, r recap) 
 		if !ok || !weak(m) {
 			continue
 		}
+		c, known := pk.cluster[m.id]
+		var worth bool
+		switch {
+		case known && shown[c]:
+			worth = true
+		case known && !mentioned[c] && !capped:
+			worth = false
+		default:
+			continue
+		}
 		if n++; n > teachMax {
 			return
 		}
-		c, ok := pk.cluster[m.id]
-		p.engine.Teach(ctx, guildID, p.Name(), m.text, ok && covered[c])
+		p.engine.Teach(ctx, guildID, p.Name(), m.text, worth)
 	}
 }
 
@@ -484,4 +513,16 @@ func (p *Plugin) prefilter(ctx context.Context, guildID string, ms []message) []
 	return slices.DeleteFunc(ms, func(m message) bool {
 		return weak(m) && p.engine.Unlike(ctx, guildID, p.Name(), m.text)
 	})
+}
+
+// markedLine is a member's noise marks on one recap, as they stand.
+func markedLine(marked []int) string {
+	if len(marked) == 0 {
+		return "nothing marked as noise"
+	}
+	var ns []string
+	for _, i := range marked {
+		ns = append(ns, strconv.Itoa(i+1))
+	}
+	return "marked as noise: highlight " + strings.Join(ns, ", ")
 }

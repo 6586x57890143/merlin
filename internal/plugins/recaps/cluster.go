@@ -190,7 +190,14 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 		}
 		for _, l := range lines {
 			a := fmt.Sprintf("m%d", len(out.refs)+1)
-			out.refs[a], out.cluster[l.first.id] = l.first, ci
+			// What a run drew counts for the run: its reactions, and a run of
+			// several is never weak (teach).
+			m := l.first
+			m.reactions = l.reactions
+			if l.count > 1 {
+				m.words = max(m.words, 8)
+			}
+			out.refs[a], out.cluster[l.first.id] = m, ci
 			for _, id := range l.ids {
 				ref[id] = a
 			}

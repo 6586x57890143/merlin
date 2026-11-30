@@ -80,18 +80,43 @@ func TestPostgresStore(t *testing.T) {
 		t.Fatal("a message that is no recap is one")
 	}
 	yes, no := true, false
-	ok(s.Vote(ctx, g, "m1", "u1", &yes, nil, day))
-	ok(s.Vote(ctx, g, "m1", "u1", nil, []int{0, 2}, day))
-	ok(s.Vote(ctx, g, "m1", "u1", &no, nil, day))
-	ok(s.Vote(ctx, g, "m1", "u2", nil, []int{2}, day))
-	ok(s.Vote(ctx, g, "m1", "u3", nil, nil, day))
+	vote := func(user string, useful *bool, noise []int) []int {
+		t.Helper()
+		marked, err := s.Vote(ctx, g, "m1", user, useful, noise, day)
+		ok(err)
+		return marked
+	}
+	vote("u1", &yes, nil)
+	vote("u1", nil, []int{0, 1})
+	if marked := vote("u1", nil, []int{0, 2}); !slices.Equal(marked, []int{0, 2}) {
+		t.Fatalf("a pick did not replace the last: %v", marked)
+	}
+	vote("u1", &no, nil)
+	vote("u2", nil, []int{2})
+	vote("u3", nil, nil)
 	vs, err := s.Verdicts(ctx, g, day.Add(-time.Hour))
 	ok(err)
 	if len(vs) != 1 || vs[0].ChannelID != "c" || vs[0].Useful != 0 || vs[0].NotUseful != 1 || vs[0].Noise[0] != 1 || vs[0].Noise[2] != 2 {
 		t.Fatalf("verdicts %+v", vs)
 	}
 	// Notes: proposed, settled only for the candidate that competed, reset.
-	ok(s.SetCandidate(ctx, g, "- a", day))
+	propose := func(notes string, at time.Time) {
+		t.Helper()
+		read, err := s.Config(ctx, g)
+		ok(err)
+		if took, err := s.Stamp(ctx, g, read, at); err != nil || !took {
+			t.Fatal("stamp did not take", err)
+		}
+		if took, err := s.Propose(ctx, g, notes, at); err != nil || !took {
+			t.Fatal("propose did not take", err)
+		}
+	}
+	before, err := s.Config(ctx, g)
+	ok(err)
+	propose("- a", day)
+	if took, err := s.Stamp(ctx, g, before, day.Add(time.Minute)); err != nil || took {
+		t.Fatal("a stamp from a stale read took", err)
+	}
 	if applied, err := s.Settle(ctx, g, "- other", true, day); err != nil || applied {
 		t.Fatal("a stale settle applied", err)
 	}
@@ -108,7 +133,7 @@ func TestPostgresStore(t *testing.T) {
 	if c.Notes != "- a" || c.Candidate != "" || !c.RevisedAt.Equal(day) || !c.TournamentAt.Equal(day) {
 		t.Fatalf("settled %+v", c)
 	}
-	ok(s.SetCandidate(ctx, g, "- b", day))
+	propose("- b", day.Add(30*time.Minute))
 	if _, err := s.Settle(ctx, g, "- b", false, day.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +149,11 @@ func TestPostgresStore(t *testing.T) {
 	}
 	// A proposal takes only if nothing moved since its stamp.
 	stamp := day.Add(4 * time.Hour)
-	ok(s.SetCandidate(ctx, g, "", stamp))
+	read, err := s.Config(ctx, g)
+	ok(err)
+	if took, err := s.Stamp(ctx, g, read, stamp); err != nil || !took {
+		t.Fatal("stamp after reset did not take", err)
+	}
 	if took, err := s.Propose(ctx, g, "- c", stamp.Add(time.Second)); err != nil || took {
 		t.Fatal("a proposal took over another's stamp", err)
 	}

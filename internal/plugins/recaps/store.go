@@ -73,15 +73,18 @@ type Store interface {
 	// Posted is the recap posted as messageID, if it is one.
 	Posted(ctx context.Context, guildID, messageID string) (Run, bool, error)
 	// Vote records a member's word on a recap: useful when non-nil, noise
-	// when non-nil, the other left as it was.
-	Vote(ctx context.Context, guildID, messageID, userID string, useful *bool, noise []int, at time.Time) error
+	// (replacing their last pick) when non-nil, the other left as it was
+	// unless it predates the last change of notes. It returns their noise
+	// marks as they now stand.
+	Vote(ctx context.Context, guildID, messageID, userID string, useful *bool, noise []int, at time.Time) ([]int, error)
 	// Verdicts are what members said since, recap by recap, newest first.
 	Verdicts(ctx context.Context, guildID string, since time.Time) ([]Verdict, error)
 	// Voters is how many members have said anything since.
 	Voters(ctx context.Context, guildID string, since time.Time) (int, error)
-	// SetCandidate stamps a proposal at at, with notes. Propose sets notes as
-	// the candidate of the proposal stamped at at, if nothing has moved since.
-	SetCandidate(ctx context.Context, guildID, notes string, at time.Time) error
+	// Stamp starts a proposal at at, if the config is still as read: no
+	// reset, win or other proposal since. Propose sets notes as the candidate
+	// of the proposal stamped at at, if nothing has moved since.
+	Stamp(ctx context.Context, guildID string, read Config, at time.Time) (bool, error)
 	Propose(ctx context.Context, guildID, notes string, at time.Time) (bool, error)
 	// Settle ends candidate's tournament: adopted or dropped. It does
 	// nothing if the candidate is no longer the one that competed.
@@ -224,23 +227,34 @@ func (s *pgStore) Posted(ctx context.Context, guildID, messageID string) (Run, b
 	return r, true, nil
 }
 
-func (s *pgStore) Vote(ctx context.Context, guildID, messageID, userID string, useful *bool, noise []int, at time.Time) error {
+func (s *pgStore) Vote(ctx context.Context, guildID, messageID, userID string, useful *bool, noise []int, at time.Time) ([]int, error) {
 	if noise == nil && useful == nil {
-		return nil
+		return nil, nil
 	}
 	n := noise
 	if n == nil {
 		n = []int{}
 	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO recaps_feedback AS f (guild_id, message_id, user_id, useful, noise, at)
+	// A pick replaces the member's last; what they said before the notes
+	// last changed is cleared rather than carried past it by a new click.
+	var kept []int32
+	if err := s.pool.QueryRow(ctx, `INSERT INTO recaps_feedback AS f (guild_id, message_id, user_id, useful, noise, at)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (guild_id, message_id, user_id) DO UPDATE SET
-			useful = COALESCE(EXCLUDED.useful, f.useful),
-			noise = CASE WHEN $7 THEN ARRAY(SELECT DISTINCT unnest(f.noise || EXCLUDED.noise) ORDER BY 1) ELSE f.noise END,
-			at = EXCLUDED.at`, guildID, messageID, userID, useful, n, at, noise != nil); err != nil {
-		return fmt.Errorf("recaps store: vote: %w", err)
+			useful = COALESCE(EXCLUDED.useful, CASE WHEN f.at < COALESCE((SELECT notes_revised_at FROM recaps_config WHERE guild_id = $1), '-infinity')
+				THEN NULL ELSE f.useful END),
+			noise = CASE WHEN $7 THEN EXCLUDED.noise
+				WHEN f.at < COALESCE((SELECT notes_revised_at FROM recaps_config WHERE guild_id = $1), '-infinity') THEN '{}'
+				ELSE f.noise END,
+			at = EXCLUDED.at
+		RETURNING noise`, guildID, messageID, userID, useful, n, at, noise != nil).Scan(&kept); err != nil {
+		return nil, fmt.Errorf("recaps store: vote: %w", err)
 	}
-	return nil
+	out := make([]int, len(kept))
+	for i, k := range kept {
+		out[i] = int(k)
+	}
+	return out, nil
 }
 
 func (s *pgStore) Verdicts(ctx context.Context, guildID string, since time.Time) ([]Verdict, error) {
@@ -278,13 +292,22 @@ func (s *pgStore) Verdicts(ctx context.Context, guildID string, since time.Time)
 	return out, nil
 }
 
-func (s *pgStore) SetCandidate(ctx context.Context, guildID, notes string, at time.Time) error {
-	if _, err := s.pool.Exec(ctx, `INSERT INTO recaps_config (guild_id, candidate_notes, proposed_at) VALUES ($1, $2, $3)
-		ON CONFLICT (guild_id) DO UPDATE SET candidate_notes = EXCLUDED.candidate_notes, proposed_at = EXCLUDED.proposed_at`,
-		guildID, notes, at); err != nil {
-		return fmt.Errorf("recaps store: set candidate: %w", err)
+func (s *pgStore) Stamp(ctx context.Context, guildID string, read Config, at time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE recaps_config SET proposed_at = $2
+		WHERE guild_id = $1 AND candidate_notes = '' AND proposed_at IS NOT DISTINCT FROM $3 AND notes_revised_at IS NOT DISTINCT FROM $4`,
+		guildID, at, nullTime(read.ProposedAt), nullTime(read.RevisedAt))
+	if err != nil {
+		return false, fmt.Errorf("recaps store: stamp: %w", err)
 	}
-	return nil
+	return tag.RowsAffected() == 1, nil
+}
+
+// nullTime is t for a nullable column: NULL for never.
+func nullTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }
 
 func (s *pgStore) Settle(ctx context.Context, guildID, candidate string, adopt bool, at time.Time) (bool, error) {

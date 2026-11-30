@@ -125,6 +125,7 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		p.failed(ix, o, err)
 		return
 	}
+	written := o.recap
 	o.recap.highlights = fit(ix.GuildID, o.recap)
 	id, err := ix.FollowUpEmbedPosted(p.embed(ctx, ix.GuildID, o), feedback(o))
 	if err != nil {
@@ -134,7 +135,7 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 	}
 	posted = id
 	// Taught from what was posted, after fit, never from what was cut.
-	p.teach(ctx, ix.GuildID, o.pk, o.recap)
+	p.teach(ctx, ix.GuildID, o.pk, o.recap, written, written.offered >= o.plan.tier.highlights)
 	// A quiet line costs nothing, so it counts against nobody.
 	if o.cost > 0 {
 		p.asked(ix.GuildID, ix.UserID)
