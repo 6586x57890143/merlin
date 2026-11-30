@@ -15,10 +15,7 @@ import (
 type ZipConfig struct {
 	SourceRoleID string
 	CopyRoleID   string
-	// PrevCopyRoleID is a bag that was replaced while rows may still name
-	// it; cleared once they have all moved to CopyRoleID.
-	PrevCopyRoleID string
-	InactiveDays   int
+	InactiveDays int
 	// FirstRunAt is the earliest rezippening that may run, set a day ahead
 	// whenever the script is turned on, so nobody is bagged without warning.
 	FirstRunAt *time.Time
@@ -32,9 +29,7 @@ type ZipStore interface {
 	// ZipConfig is the guild's settings, defaults when none are stored.
 	ZipConfig(ctx context.Context, guildID string) (ZipConfig, error)
 	SetZipSource(ctx context.Context, guildID, roleID string) error
-	// SetZipCopy names the bag and the retired bag (prev, "" for none) in
-	// one write.
-	SetZipCopy(ctx context.Context, guildID, roleID, prev string) error
+	SetZipCopy(ctx context.Context, guildID, roleID string) error
 	SetZipDays(ctx context.Context, guildID string, days int) error
 	SetZipFirstRun(ctx context.Context, guildID string, at time.Time) error
 	// FinishRezip records a rezippening that bagged zipped members.
@@ -43,8 +38,6 @@ type ZipStore interface {
 	MarkUnzipped(ctx context.Context, guildID, userID string, at time.Time) error
 	// UnzippedSince is everyone who let themselves out since since.
 	UnzippedSince(ctx context.Context, guildID string, since time.Time) (map[string]bool, error)
-	// Zipped reports whether any member's row is on marker.
-	Zipped(ctx context.Context, guildID, marker string) (bool, error)
 	// PruneUnzipped drops what no window can still read.
 	PruneUnzipped(ctx context.Context, before time.Time) error
 }
@@ -61,8 +54,8 @@ func NewPostgresZipStore(pool *pgxpool.Pool) ZipStore { return &pgZipStore{pool:
 
 func (s *pgZipStore) ZipConfig(ctx context.Context, guildID string) (ZipConfig, error) {
 	c := ZipConfig{InactiveDays: defaultInactiveDays}
-	err := s.pool.QueryRow(ctx, `SELECT source_role_id, copy_role_id, prev_copy_role_id, inactive_days, first_run_at, last_run_at, last_zipped FROM roles_zip_config WHERE guild_id = $1`, guildID).
-		Scan(&c.SourceRoleID, &c.CopyRoleID, &c.PrevCopyRoleID, &c.InactiveDays, &c.FirstRunAt, &c.LastRunAt, &c.LastZipped)
+	err := s.pool.QueryRow(ctx, `SELECT source_role_id, copy_role_id, inactive_days, first_run_at, last_run_at, last_zipped FROM roles_zip_config WHERE guild_id = $1`, guildID).
+		Scan(&c.SourceRoleID, &c.CopyRoleID, &c.InactiveDays, &c.FirstRunAt, &c.LastRunAt, &c.LastZipped)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return c, fmt.Errorf("roles store: read zip config: %w", err)
 	}
@@ -82,12 +75,8 @@ func (s *pgZipStore) SetZipSource(ctx context.Context, guildID, roleID string) e
 	return s.set(ctx, guildID, "source_role_id", roleID)
 }
 
-func (s *pgZipStore) SetZipCopy(ctx context.Context, guildID, roleID, prev string) error {
-	if _, err := s.pool.Exec(ctx, `INSERT INTO roles_zip_config (guild_id, copy_role_id, prev_copy_role_id) VALUES ($1, $2, $3)
-		ON CONFLICT (guild_id) DO UPDATE SET copy_role_id = $2, prev_copy_role_id = $3`, guildID, roleID, prev); err != nil {
-		return fmt.Errorf("roles store: set zip copy: %w", err)
-	}
-	return nil
+func (s *pgZipStore) SetZipCopy(ctx context.Context, guildID, roleID string) error {
+	return s.set(ctx, guildID, "copy_role_id", roleID)
 }
 
 func (s *pgZipStore) SetZipDays(ctx context.Context, guildID string, days int) error {
@@ -128,14 +117,6 @@ func (s *pgZipStore) UnzippedSince(ctx context.Context, guildID string, since ti
 		out[id] = true
 	}
 	return out, nil
-}
-
-func (s *pgZipStore) Zipped(ctx context.Context, guildID, marker string) (bool, error) {
-	var held bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM role_jails WHERE guild_id = $1 AND jail_role_id = $2)`, guildID, marker).Scan(&held); err != nil {
-		return false, fmt.Errorf("roles store: read zipped: %w", err)
-	}
-	return held, nil
 }
 
 func (s *pgZipStore) PruneUnzipped(ctx context.Context, before time.Time) error {

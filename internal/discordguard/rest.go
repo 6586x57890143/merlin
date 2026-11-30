@@ -336,6 +336,16 @@ func (o *GuildOps) CreateRole(guildID snowflake.ID, r discord.RoleCreate) (*disc
 	})
 }
 
+// DeleteRole removes a role.
+func (o *GuildOps) DeleteRole(guildID, roleID snowflake.ID) error {
+	if err := known(guildID, roleID); err != nil {
+		return err
+	}
+	return gatedErrDetail(o, opRoleEdit, guildID, "delete role="+roleID.String(), func() error {
+		return o.guard.rest.DeleteRole(guildID, roleID)
+	})
+}
+
 // UpdateRole edits a role's name, colour, permissions and the like.
 func (o *GuildOps) UpdateRole(guildID, roleID snowflake.ID, r discord.RoleUpdate) (*discord.Role, error) {
 	if err := known(guildID, roleID); err != nil {

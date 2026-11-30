@@ -31,6 +31,7 @@ type fakeStore struct {
 
 	addErr    error // fails AddMessages
 	reportErr error // fails Report
+	daysErr   error // fails Days
 	setHours  int   // SetHour calls, for the checkpoint tests
 }
 
@@ -227,6 +228,9 @@ func (f *fakeStore) Report(_ context.Context, guildID, channelID string, from, t
 }
 
 func (f *fakeStore) Days(_ context.Context, guildID, channelID string, from, to time.Time) ([]DayStat, error) {
+	if f.daysErr != nil {
+		return nil, f.daysErr
+	}
 	return f.activity(guildID, channelID, from, to, 24*time.Hour)
 }
 

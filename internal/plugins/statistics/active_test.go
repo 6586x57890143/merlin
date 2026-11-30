@@ -2,6 +2,7 @@ package statistics
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -33,7 +34,7 @@ func TestActiveSaysWhatTheCountsCover(t *testing.T) {
 	}
 
 	store.config["1"] = Config{GuildID: "1", RetentionDays: 90, LiveSince: now.AddDate(0, 0, -25)}
-	if got := p.Coverage(context.Background(), "1"); !got.Equal(now.AddDate(0, 0, -25)) {
+	if got, err := p.Coverage(context.Background(), "1"); err != nil || !got.Equal(now.AddDate(0, 0, -25)) {
 		t.Fatalf("covered from %v, want live_since", got)
 	}
 }
@@ -52,8 +53,23 @@ func TestCoverageSkipsPastAnEmptyDay(t *testing.T) {
 		store.hourly[bucketKey{"1", "c", "regular", now.AddDate(0, 0, -d).Truncate(time.Hour)}] = 1
 	}
 	store.config["1"] = Config{GuildID: "1", RetentionDays: 90, LiveSince: now.AddDate(0, 0, -25)}
-	got := p.Coverage(context.Background(), "1")
+	got, err := p.Coverage(context.Background(), "1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if want := now.AddDate(0, 0, -5).Truncate(day).Add(day); !got.Equal(want) {
 		t.Fatalf("covered from %v, want the day after the gap %v", got, want)
+	}
+}
+
+// TestCoverageUnreadableIsAnError: a failed read is not "statistics off".
+func TestCoverageUnreadableIsAnError(t *testing.T) {
+	store := newFakeStore()
+	p := newTestPlugin(store, nil)
+	store.config["1"] = Config{GuildID: "1", RetentionDays: 90, LiveSince: p.now().AddDate(0, 0, -25)}
+	store.reportErr = nil
+	store.daysErr = errors.New("timeout")
+	if _, err := p.Coverage(context.Background(), "1"); err == nil {
+		t.Fatal("expected an error")
 	}
 }

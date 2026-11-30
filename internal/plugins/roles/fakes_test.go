@@ -435,6 +435,11 @@ func (f *fakeOps) CreateRole(guildID snowflake.ID, data discord.RoleCreate) (*di
 	return &out, nil
 }
 
+func (f *fakeOps) DeleteRole(guildID, roleID snowflake.ID) error {
+	f.deleteRole(guildID.String(), roleID.String())
+	return nil
+}
+
 func (f *fakeOps) UpdateRole(guildID, roleID snowflake.ID, u discord.RoleUpdate) (*discord.Role, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -624,8 +629,6 @@ func permOf(p *discord.Permissions) discord.Permissions {
 
 type fakeStore struct {
 	mu sync.Mutex
-	// retargetErr fails RetargetJails, for a remade bag whose rows can't move.
-	retargetErr error
 	// insertJailErr, when set, fails every InsertJail, for testing what the
 	// jail mutation leaves behind when the record can't be written.
 	insertJailErr  error
@@ -839,23 +842,6 @@ func (f *fakeStore) JailUsers(_ context.Context, guildID, marker string) ([]stri
 	var out []string
 	for _, rec := range f.jails {
 		if rec.GuildID == guildID && rec.JailRoleID == marker {
-			out = append(out, rec.UserID)
-		}
-	}
-	return out, nil
-}
-
-func (f *fakeStore) RetargetJails(_ context.Context, guildID, from, to string) ([]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.retargetErr != nil {
-		return nil, f.retargetErr
-	}
-	var out []string
-	for k, rec := range f.jails {
-		if rec.GuildID == guildID && rec.JailRoleID == from {
-			rec.JailRoleID = to
-			f.jails[k] = rec
 			out = append(out, rec.UserID)
 		}
 	}

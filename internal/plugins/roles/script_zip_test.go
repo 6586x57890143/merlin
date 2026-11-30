@@ -62,8 +62,8 @@ func (f *fakeZipStore) update(g string, fn func(*ZipConfig)) error {
 func (f *fakeZipStore) SetZipSource(_ context.Context, g, id string) error {
 	return f.update(g, func(c *ZipConfig) { c.SourceRoleID = id })
 }
-func (f *fakeZipStore) SetZipCopy(_ context.Context, g, id, prev string) error {
-	return f.update(g, func(c *ZipConfig) { c.CopyRoleID, c.PrevCopyRoleID = id, prev })
+func (f *fakeZipStore) SetZipCopy(_ context.Context, g, id string) error {
+	return f.update(g, func(c *ZipConfig) { c.CopyRoleID = id })
 }
 func (f *fakeZipStore) SetZipFirstRun(_ context.Context, g string, at time.Time) error {
 	return f.update(g, func(c *ZipConfig) { c.FirstRunAt = &at })
@@ -91,17 +91,6 @@ func (f *fakeZipStore) UnzippedSince(_ context.Context, g string, since time.Tim
 	}
 	return out, nil
 }
-func (f *fakeZipStore) Zipped(_ context.Context, g, marker string) (bool, error) {
-	f.jails.mu.Lock()
-	defer f.jails.mu.Unlock()
-	for _, rec := range f.jails.jails {
-		if rec.GuildID == g && rec.JailRoleID == marker {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func (f *fakeZipStore) PruneUnzipped(context.Context, time.Time) error { return nil }
 
 type fakeActivity struct {
@@ -114,7 +103,7 @@ func (f *fakeActivity) Active(context.Context, string, time.Time) (map[string]bo
 	return f.active, f.counting, f.err
 }
 
-func (f *fakeActivity) Coverage(context.Context, string) time.Time { return f.counting }
+func (f *fakeActivity) Coverage(context.Context, string) (time.Time, error) { return f.counting, f.err }
 
 // --- fixture ---
 
@@ -392,34 +381,6 @@ func TestJailFromTheBagIsAFreshJail(t *testing.T) {
 	}
 }
 
-// TestZipCopyRemadeWhenDeleted: deleting merlin's bag makes a new one and
-// moves everyone in it, so nobody is left with neither roles nor a bag.
-func TestZipCopyRemadeWhenDeleted(t *testing.T) {
-	p, ops, store, _, _, zs, _, _ := zipFixture(t)
-	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
-	if err := p.rezip(context.Background(), zg); err != nil {
-		t.Fatal(err)
-	}
-	old, _ := zs.ZipConfig(context.Background(), zg)
-	ops.deleteRole(zg, old.CopyRoleID)
-	ops.setMemberJoined(zg, "7000140", nil, longAgo()) // Discord took the role off
-
-	if _, err := p.syncZipCopy(context.Background(), zg, false); err != nil {
-		t.Fatal(err)
-	}
-	now, _ := zs.ZipConfig(context.Background(), zg)
-	if now.CopyRoleID == old.CopyRoleID || now.CopyRoleID == "" {
-		t.Fatalf("expected a new copy, got %+v", now)
-	}
-	row, _, _ := store.GetJail(context.Background(), zg, "7000140")
-	if row.JailRoleID != now.CopyRoleID || !slices.Contains(holds(t, ops, "7000140"), now.CopyRoleID) {
-		t.Fatalf("member not moved to the new bag: row %+v holds %v", row, holds(t, ops, "7000140"))
-	}
-	if ow := ops.overwrites[overwriteKey{general, now.CopyRoleID}]; ow.deny != discord.PermissionViewChannel {
-		t.Fatal("the new copy needs the original's access too")
-	}
-}
-
 // TestMirrorRemovesStaleAccess: an overwrite the original no longer has is
 // taken off the copy, and an unchanged one is not rewritten.
 func TestMirrorRemovesStaleAccess(t *testing.T) {
@@ -596,7 +557,7 @@ func TestUnzipWithTheBagMissing(t *testing.T) {
 // zips reading as jails for the life of the process.
 func TestZipCacheRetriesAFailedRead(t *testing.T) {
 	p, _, _, _, _, zs, _, _ := zipFixture(t)
-	_ = zs.SetZipCopy(context.Background(), zg, "7000370", "")
+	_ = zs.SetZipCopy(context.Background(), zg, "7000370")
 	zs.err = errors.New("timeout")
 	if p.sentenceFor(zg, "7000370") != jailSentence {
 		t.Fatal("unreadable config reads as jail")
@@ -615,7 +576,7 @@ func TestZipCacheRetriesAFailedRead(t *testing.T) {
 // not a move out of the bag.
 func TestZipHasNoCounterpart(t *testing.T) {
 	p, _, _, _, _, zs, _, _ := zipFixture(t)
-	_ = zs.SetZipCopy(context.Background(), zg, "7000370", "")
+	_ = zs.SetZipCopy(context.Background(), zg, "7000370")
 	if other, ok := p.counterpartMarker(zg, "7000370"); ok {
 		t.Fatalf("zip counterpart %q", other)
 	}
@@ -791,19 +752,6 @@ func TestCopyFollowsTheSource(t *testing.T) {
 	}
 }
 
-// TestDeletedEmptyBagStaysGone: with the script off and nobody in it, a
-// deleted bag is let go; with somebody in it, it comes back.
-func TestDeletedEmptyBagStaysGone(t *testing.T) {
-	p, ops, _, _, _, zs, _, scripts := zipFixture(t)
-	copyID, _ := p.syncZipCopy(context.Background(), zg, true)
-	scripts.on[zg+":"+scriptZip] = false
-	ops.deleteRole(zg, copyID)
-	p.remakeOrForget(context.Background(), zg, copyID)
-	if c, _ := zs.ZipConfig(context.Background(), zg); c.CopyRoleID != "" || p.zipCopy(zg) != "" {
-		t.Fatalf("expected the bag forgotten, got %+v", c)
-	}
-}
-
 // TestForgetGuildReregistersTheRezippening: a re-invite gets its job back.
 func TestForgetGuildReregistersTheRezippening(t *testing.T) {
 	p, _, _, _, _, _, _, _ := zipFixture(t)
@@ -814,49 +762,6 @@ func TestForgetGuildReregistersTheRezippening(t *testing.T) {
 	p.zip.mu.Unlock()
 	if still {
 		t.Fatal("ForgetGuild must drop the registration")
-	}
-}
-
-// TestRemadeBagSurvivesAFailedMove: if the rows can't move to a remade
-// bag, they still read as zips, /unzip still works, and the next sync
-// finishes the move.
-func TestRemadeBagSurvivesAFailedMove(t *testing.T) {
-	p, ops, store, _, _, zs, _, _ := zipFixture(t)
-	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
-	ops.setMemberJoined(zg, "7000141", []string{human}, longAgo())
-	if err := p.rezip(context.Background(), zg); err != nil {
-		t.Fatal(err)
-	}
-	old, _ := zs.ZipConfig(context.Background(), zg)
-	ops.deleteRole(zg, old.CopyRoleID)
-	ops.setMemberJoined(zg, "7000140", nil, longAgo())
-	ops.setMemberJoined(zg, "7000141", nil, longAgo())
-	ops.roleAddErr = errors.New("discord 500")
-	if _, err := p.syncZipCopy(context.Background(), zg, true); err != nil {
-		t.Fatal(err)
-	}
-	now, _ := zs.ZipConfig(context.Background(), zg)
-	if now.PrevCopyRoleID != old.CopyRoleID {
-		t.Fatalf("the old bag must be remembered until its rows move: %+v", now)
-	}
-	if p.sentenceFor(zg, old.CopyRoleID) != zipSentence {
-		t.Fatal("rows on the retired bag still read as zips")
-	}
-	handlerSession(t)
-	p.handleUnzip(context.Background(), topInteraction("unzip"))
-	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{human}) {
-		t.Fatalf("unzip off a retired bag, holds %v", got)
-	}
-
-	ops.roleAddErr = nil
-	if _, err := p.syncZipCopy(context.Background(), zg, false); err != nil {
-		t.Fatal(err)
-	}
-	if c, _ := zs.ZipConfig(context.Background(), zg); c.PrevCopyRoleID != "" {
-		t.Fatalf("prev should clear once moved: %+v", c)
-	}
-	if row, _, _ := store.GetJail(context.Background(), zg, "7000141"); row.JailRoleID != now.CopyRoleID {
-		t.Fatalf("row not moved: %+v", row)
 	}
 }
 
@@ -999,28 +904,6 @@ func TestUnzipRefusesABagTakenOffByHand(t *testing.T) {
 	}
 	if _, ok, _ := store.GetJail(context.Background(), zg, "7000140"); !ok {
 		t.Fatal("the row stays for a mod")
-	}
-}
-
-// TestForgettingABagKeepsItsRetiredRows: deleting the empty current bag
-// with the script off keeps a retired bag that still has rows.
-func TestForgettingABagKeepsItsRetiredRows(t *testing.T) {
-	p, ops, store, _, _, zs, _, scripts := zipFixture(t)
-	copyID, _ := p.syncZipCopy(context.Background(), zg, true)
-	_ = store.InsertJail(context.Background(), JailRecord{GuildID: zg, UserID: "7000140", JailRoleID: "7000377", JailedBy: core.ActorSystem, Reason: rezipReason})
-	_ = zs.SetZipCopy(context.Background(), zg, copyID, "7000377")
-	p.zip.set(zg, zipRoles{copyID, "7000377"})
-	scripts.on[zg+":"+scriptZip] = false
-	ops.deleteRole(zg, copyID)
-	p.remakeOrForget(context.Background(), zg, copyID)
-	if c, _ := zs.ZipConfig(context.Background(), zg); c.PrevCopyRoleID != "7000377" || c.CopyRoleID != "" {
-		t.Fatalf("config %+v", c)
-	}
-	if p.sentenceFor(zg, "7000377") != zipSentence {
-		t.Fatal("retired rows still read as zips")
-	}
-	if got, _ := store.ActiveJails(context.Background(), zg, rezipNow, "", "7000377"); len(got) != 0 {
-		t.Fatalf("retired rows in the sweep: %+v", got)
 	}
 }
 
@@ -1233,4 +1116,135 @@ func TestZipSourceRefusesRolesWithAJob(t *testing.T) {
 	if c, _ := zs.ZipConfig(context.Background(), zg); c.SourceRoleID != ziploc {
 		t.Fatalf("source not saved: %+v", c)
 	}
+}
+
+// TestDeletingTheBagLetsEveryoneOut: the bag is gone, so everyone in it
+// goes free with their roles back (hand zips too), and no new bag is made
+// until something needs one.
+func TestDeletingTheBagLetsEveryoneOut(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human, "7000302"}, longAgo())
+	ops.setMember(zg, "7000141", []string{human})
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	handlerSession(t)
+	p.handleZip(context.Background(), topInteraction("zip", userArg("user", "7000141")))
+	cfg, _ := zs.ZipConfig(context.Background(), zg)
+	ops.deleteRole(zg, cfg.CopyRoleID)
+	ops.setMemberJoined(zg, "7000140", nil, longAgo())
+	ops.setMember(zg, "7000141", nil)
+
+	p.zipRoleDeleted(zg, cfg.CopyRoleID)
+	waitFor(t, func() bool {
+		c, _ := zs.ZipConfig(context.Background(), zg)
+		return c.CopyRoleID == ""
+	})
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{human, "7000302"}) {
+		t.Fatalf("rezipped member not let out: %v", got)
+	}
+	if got := holds(t, ops, "7000141"); !slices.Equal(got, []string{human}) {
+		t.Fatalf("hand-zipped member not let out: %v", got)
+	}
+	for _, u := range []string{"7000140", "7000141"} {
+		if _, ok, _ := store.GetJail(context.Background(), zg, u); ok {
+			t.Fatalf("%s still recorded", u)
+		}
+	}
+}
+
+// TestNoNewBagWhileTheOldOneHoldsAnyone: a sync after a deletion lets the
+// old bag's members out before making a new one, and refuses to make one
+// while anybody is still in it.
+func TestNoNewBagWhileTheOldOneHoldsAnyone(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := zs.ZipConfig(context.Background(), zg)
+	ops.deleteRole(zg, old.CopyRoleID)
+	ops.setMemberJoined(zg, "7000140", nil, longAgo())
+	ops.memberEditErr = errors.New("discord 500")
+	if id, err := p.syncZipCopy(context.Background(), zg, true); id != "" || err == nil {
+		t.Fatalf("expected no new bag yet, got %q %v", id, err)
+	}
+	if p.sentenceFor(zg, old.CopyRoleID) != zipSentence {
+		t.Fatal("the stuck row still reads as a zip")
+	}
+	ops.memberEditErr = nil
+	id, err := p.syncZipCopy(context.Background(), zg, true)
+	if err != nil || id == "" || id == old.CopyRoleID {
+		t.Fatalf("expected a new bag once empty, got %q %v", id, err)
+	}
+	if _, ok, _ := store.GetJail(context.Background(), zg, "7000140"); ok {
+		t.Fatal("the old bag's member should be out")
+	}
+}
+
+// TestModReleaseOfAZipWithItsBagGone restores rather than drops the only
+// snapshot: a deleted bag is merlin's gap, not a mod's hand.
+func TestModReleaseOfAZipWithItsBagGone(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMember(zg, "7000141", []string{human, "7000302"})
+	handlerSession(t)
+	p.handleZip(context.Background(), topInteraction("zip", userArg("user", "7000141")))
+	cfg, _ := zs.ZipConfig(context.Background(), zg)
+	ops.deleteRole(zg, cfg.CopyRoleID)
+	ops.setMember(zg, "7000141", nil)
+	rec, _, _ := store.GetJail(context.Background(), zg, "7000141")
+	if err := p.releaseJail(context.Background(), zg, "7000141", rec, "7000101"); err != nil {
+		t.Fatal(err)
+	}
+	if got := holds(t, ops, "7000141"); !slices.Equal(got, []string{human, "7000302"}) {
+		t.Fatalf("expected the snapshot back, holds %v", got)
+	}
+}
+
+// TestUnrecordedBagIsRemoved: a bag made but not saved doesn't linger.
+func TestUnrecordedBagIsRemoved(t *testing.T) {
+	p, ops, _, _, _, zs, _, _ := zipFixture(t)
+	_ = zs.SetZipSource(context.Background(), zg, ziploc)
+	zs.err = nil
+	failing := &failingCopyStore{fakeZipStore: zs}
+	p.zips = failing
+	before := len(ops.roles[zg])
+	if id, err := p.syncZipCopy(context.Background(), zg, true); id != "" || err == nil {
+		t.Fatalf("expected a failure, got %q %v", id, err)
+	}
+	if len(ops.roles[zg]) != before {
+		t.Fatalf("an unrecorded bag was left behind: %d roles, was %d", len(ops.roles[zg]), before)
+	}
+}
+
+type failingCopyStore struct{ *fakeZipStore }
+
+func (failingCopyStore) SetZipCopy(context.Context, string, string) error {
+	return errors.New("db down")
+}
+
+// TestTakeOverWaitsForAnUnzip: /zip on somebody being let out right now
+// reports it rather than claiming a zip that won't hold.
+func TestTakeOverWaitsForAnUnzip(t *testing.T) {
+	p, ops, _, _, _, _, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	key := jailKey(zg, "7000140")
+	p.claim(key)
+	defer p.unclaim(key)
+	if taken, err := p.takeOverZip(context.Background(), zg, "7000140", "7000101"); taken || err == nil {
+		t.Fatalf("expected a refusal while claimed, got %v %v", taken, err)
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatal("timed out")
 }

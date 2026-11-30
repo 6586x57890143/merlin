@@ -720,14 +720,18 @@ func (p *Plugin) Active(ctx context.Context, guildID string, since time.Time) (m
 			out[r.UserID] = true
 		}
 	}
-	return out, p.counted(ctx, guildID), nil
+	covered, err := p.counted(ctx, guildID)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return out, covered, nil
 }
 
 // Coverage is Active's second answer alone: for a settings page that only
 // says whether the window is covered.
-func (p *Plugin) Coverage(ctx context.Context, guildID string) time.Time {
+func (p *Plugin) Coverage(ctx context.Context, guildID string) (time.Time, error) {
 	if !p.enabled(guildID) {
-		return time.Time{}
+		return time.Time{}, nil
 	}
 	return p.counted(ctx, guildID)
 }
@@ -738,21 +742,28 @@ func (p *Plugin) Coverage(ctx context.Context, guildID string) time.Time {
 // all was counted. live_since is set once and survives the plugin being
 // turned off, so a stretch with it off has no rows and looks like a server
 // where nobody spoke; an empty day is read as that, never as a quiet one.
-// Zero when unreadable.
+// Zero when nothing was ever counted; an error when it couldn't be read,
+// which is not the same answer and must not be shown as one.
 //
 // ponytail: an off stretch shorter than a day, or one on a server that
 // posted in it some other way, isn't caught. Record enable times if that
 // ever matters.
-func (p *Plugin) counted(ctx context.Context, guildID string) time.Time {
+func (p *Plugin) counted(ctx context.Context, guildID string) (time.Time, error) {
 	now := p.now()
+	cfg, err := p.store.Config(ctx, guildID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if cfg.LiveSince.IsZero() {
+		return time.Time{}, nil
+	}
 	from := p.memberCoverage(ctx, guildID, now)
 	if from.IsZero() {
-		return from
+		return time.Time{}, errors.New("statistics: coverage unreadable")
 	}
 	days, err := p.store.Days(ctx, guildID, "", from, now)
 	if err != nil {
-		p.log.Error("statistics: read days for coverage", "guild", guildID, "err", err)
-		return time.Time{}
+		return time.Time{}, err
 	}
 	seen := make(map[time.Time]bool, len(days))
 	for _, d := range days {
@@ -766,5 +777,5 @@ func (p *Plugin) counted(ctx context.Context, guildID string) time.Time {
 			from = d.Add(day)
 		}
 	}
-	return from
+	return from, nil
 }

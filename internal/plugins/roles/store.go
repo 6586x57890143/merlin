@@ -100,10 +100,6 @@ type Store interface {
 	// indefinite rows that would otherwise crowd real jails off the end of
 	// the bound.
 	ActiveJails(ctx context.Context, guildID string, now time.Time, except ...string) ([]JailRecord, error)
-	// RetargetJails moves every row on marker from to marker to, in one
-	// statement and unbounded, returning whose rows moved. Only the zip
-	// script uses it, when its bag is remade (script_zip.go).
-	RetargetJails(ctx context.Context, guildID, from, to string) ([]string, error)
 	// JailUsers is everyone whose row is on marker, unbounded.
 	JailUsers(ctx context.Context, guildID, marker string) ([]string, error)
 	// RestampJail rewrites who, why and when of an existing row, leaving
@@ -303,18 +299,6 @@ func (s *pgStore) JailUsers(ctx context.Context, guildID, marker string) ([]stri
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return nil, fmt.Errorf("roles store: jail users: %w", err)
-	}
-	return ids, nil
-}
-
-func (s *pgStore) RetargetJails(ctx context.Context, guildID, from, to string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `UPDATE role_jails SET jail_role_id = $3 WHERE guild_id = $1 AND jail_role_id = $2 RETURNING user_id`, guildID, from, to)
-	if err != nil {
-		return nil, fmt.Errorf("roles store: retarget jails: %w", err)
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("roles store: retarget jails: %w", err)
 	}
 	return ids, nil
 }

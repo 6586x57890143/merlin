@@ -144,7 +144,7 @@ func TestZipStoreThroughPostgres(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, err := range []error{
-		zs.SetZipSource(ctx, guild, "src"), zs.SetZipCopy(ctx, guild, "cp", "old"), zs.SetZipDays(ctx, guild, 14), zs.SetZipFirstRun(ctx, guild, now),
+		zs.SetZipSource(ctx, guild, "src"), zs.SetZipCopy(ctx, guild, "cp"), zs.SetZipDays(ctx, guild, 14), zs.SetZipFirstRun(ctx, guild, now),
 		zs.FinishRezip(ctx, guild, now, 3),
 	} {
 		if err != nil {
@@ -152,7 +152,7 @@ func TestZipStoreThroughPostgres(t *testing.T) {
 		}
 	}
 	c, err := zs.ZipConfig(ctx, guild)
-	if err != nil || c.SourceRoleID != "src" || c.CopyRoleID != "cp" || c.PrevCopyRoleID != "old" || c.InactiveDays != 14 || c.FirstRunAt == nil || !c.FirstRunAt.Equal(now) || c.LastZipped != 3 || c.LastRunAt == nil || !c.LastRunAt.Equal(now) {
+	if err != nil || c.SourceRoleID != "src" || c.CopyRoleID != "cp" || c.InactiveDays != 14 || c.FirstRunAt == nil || !c.FirstRunAt.Equal(now) || c.LastZipped != 3 || c.LastRunAt == nil || !c.LastRunAt.Equal(now) {
 		t.Fatalf("round trip: %+v %v", c, err)
 	}
 	if err := zs.SetZipDays(ctx, guild, 0); err == nil {
@@ -172,8 +172,9 @@ func TestZipStoreThroughPostgres(t *testing.T) {
 	}
 }
 
-// TestZipRowsThroughPostgres: the sweep's list leaves the bag out, and a
-// remade bag takes every row with it, past any bound.
+// TestZipRowsThroughPostgres: the sweep's list leaves the bag out, the
+// bag's members are listed past any bound, and a restamp rewrites only who,
+// why and when.
 func TestZipRowsThroughPostgres(t *testing.T) {
 	pool := dbtest.Pool(t)
 	store := NewPostgresStore(pool)
@@ -194,20 +195,6 @@ func TestZipRowsThroughPostgres(t *testing.T) {
 	}
 	if users, err := store.JailUsers(ctx, guild, "bag"); err != nil || len(users) != maxActiveJailChecks+5 {
 		t.Fatalf("jail users %d %v", len(users), err)
-	}
-	moved, err := store.RetargetJails(ctx, guild, "bag", "bag2")
-	if err != nil || len(moved) != maxActiveJailChecks+5 {
-		t.Fatalf("moved %d %v", len(moved), err)
-	}
-	if rec, _, _ := store.GetJail(ctx, guild, "j"); rec.JailRoleID != "nest" {
-		t.Fatal("retarget touched another marker")
-	}
-	zs := NewPostgresZipStore(pool)
-	if held, err := zs.Zipped(ctx, guild, "bag2"); err != nil || !held {
-		t.Fatalf("zipped: %v %v", held, err)
-	}
-	if held, _ := zs.Zipped(ctx, guild, "bag"); held {
-		t.Fatal("nothing should be left on the old bag")
 	}
 	at := now.Add(time.Minute).UTC().Truncate(time.Microsecond)
 	if err := store.RestampJail(ctx, guild, "z0", "mod", "raid", at); err != nil {

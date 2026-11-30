@@ -551,7 +551,7 @@ func (p *Plugin) reapplyEvadedJails(ctx context.Context, guildID string) error {
 	// bag's rows would push real jails past the bound. A rejoining zipped
 	// member is still re-bagged by HandleMemberJoin.
 	bags := p.zipBags(guildID)
-	active, err := p.store.ActiveJails(ctx, guildID, p.now(), bags.copy, bags.prev)
+	active, err := p.store.ActiveJails(ctx, guildID, p.now(), bags.copy)
 	if err != nil {
 		return fmt.Errorf("roles sweep: query active jails: %w", err)
 	}
@@ -805,6 +805,14 @@ func (p *Plugin) releaseJailGuarded(ctx context.Context, guildID, userID string,
 		return nil
 	}
 	rec = current
+	if guard == nil && p.sentenceFor(guildID, rec.JailRoleID) == zipSentence {
+		// A zip whose bag is missing may be merlin's gap (the bag deleted, or
+		// a rejoin), not a mod letting them out by hand: a mod's
+		// /roles release then restores rather than drops the only snapshot.
+		guard = func(now JailRecord, member *discord.Member) (bool, error) {
+			return p.zipGap(guildID, now, member)
+		}
+	}
 	if dueOnly && (rec.ReleaseAt == nil || rec.ReleaseAt.After(p.now())) {
 		return nil
 	}

@@ -41,6 +41,9 @@ type DiscordMemberOps interface {
 	// UpdateRole is used only by the zip script, to keep its bag's copy
 	// in step with the role it copies.
 	UpdateRole(guildID, roleID snowflake.ID, r discord.RoleUpdate) (*discord.Role, error)
+	// DeleteRole is used only by the zip script, to remove a bag it made
+	// but couldn't record.
+	DeleteRole(guildID, roleID snowflake.ID) error
 	// UpdateRolePositions is used only by the eternal-role script, to put a
 	// recreated role directly above the one it replaces. Discord accepts a
 	// partial list, so the call names just the role being moved.
