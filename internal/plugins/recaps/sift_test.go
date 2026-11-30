@@ -205,7 +205,7 @@ func TestParseDropsWhatWasMadeUp(t *testing.T) {
 	if len(h.links) != 2 || h.links[0].id != "22" || h.links[1].id != "21" {
 		t.Errorf("links %+v", h.links)
 	}
-	if r.highlights[1].title != "the m4 rifle" || r.highlights[1].body != "<@12> liked it" {
+	if r.highlights[1].title != "the m4 rifle" || r.highlights[1].body != "liked it" {
 		t.Errorf("%+v", r.highlights[1])
 	}
 	if r, _ := parse(text, pk, 1); len(r.highlights) != 1 {

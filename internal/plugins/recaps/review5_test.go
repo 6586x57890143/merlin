@@ -77,10 +77,11 @@ func TestNothingUsableIsAFailure(t *testing.T) {
 	}
 }
 
-// People in brackets are named, refs in brackets dropped.
-func TestBracketedPeopleStay(t *testing.T) {
-	got := tidy("argued over (u1, u2) and settled (m1, m2)", packedFor(), 200)
-	if got != "argued over (<@11>, <@12>) and settled" {
+// Bare aliases, alone or in brackets, are dropped and never name anyone;
+// people in braces are named.
+func TestBareAliasesNameNobody(t *testing.T) {
+	got := tidy("{u1} argued over (u1, u2) and the u2 reunion (m1, m2)", packedFor(), 200)
+	if got != "<@11> argued over and the reunion" {
 		t.Fatalf("%q", got)
 	}
 }

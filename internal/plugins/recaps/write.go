@@ -82,14 +82,16 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 // time: a recap takes longer than a handler is given.
 func (p *Plugin) post(ix *core.Ix, cfg Config) {
 	defer p.release(ix.GuildID)
+	var o outcome
 	defer func() {
 		if r := recover(); r != nil {
 			p.log.Error("recaps: panic", "guild", ix.GuildID, "value", r)
+			// Never leave the channel a "thinking" placeholder.
+			p.failed(ix, o, fmt.Errorf("recaps: panic: %v", r))
 		}
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
-	var o outcome
 	var posted string
 	// What was paid for is booked whether or not anything is posted, and
 	// registered first so a panic after the call books it too.
@@ -118,7 +120,10 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		return
 	}
 	posted = id
-	p.asked(ix.GuildID, ix.UserID)
+	// A quiet line costs nothing, so it counts against nobody.
+	if o.cost > 0 {
+		p.asked(ix.GuildID, ix.UserID)
+	}
 	p.record(ctx, ix.GuildID, core.ActorSystem, "recaps.posted", "", fmt.Sprintf(
 		"channel=%s window=%q tier=%q read=%d kept=%d sent=%d highlights=%d cost=%q asked_by=%s message=%q",
 		core.MentionChannel(ix.ChannelID), windowName(o.plan.window), o.plan.tier.name, o.read, o.plan.kept, o.sent,

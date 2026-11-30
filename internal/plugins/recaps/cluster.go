@@ -188,7 +188,10 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 		}
 		for _, l := range lines {
 			a := fmt.Sprintf("m%d", len(out.refs)+1)
-			out.refs[a], ref[l.first.id] = l.first, a
+			out.refs[a] = l.first
+			for _, id := range l.ids {
+				ref[id] = a
+			}
 			s := a + " " + user(l.first.authorID, l.first.author) + ": " + unmention(l.text, names, func(id string) string {
 				if name, ok := mentioned[id]; ok && !slices.Contains(optedOut, id) {
 					return user(id, name)
@@ -215,7 +218,9 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 
 // line is one author's run of messages, folded into one.
 type line struct {
-	first                         message
+	first message
+	// ids are every message folded in, so a reply to any of them points here.
+	ids                           []string
 	text                          string
 	reactions, attachments, count int
 }
@@ -234,10 +239,11 @@ func pick(ms []message, room int, size func(string) int) []line {
 			r.reactions += m.reactions
 			r.attachments += m.attachments
 			r.count++
+			r.ids = append(r.ids, m.id)
 			r.first.score += m.score
 			continue
 		}
-		runs = append(runs, line{first: m, text: t, reactions: m.reactions, attachments: m.attachments, count: 1})
+		runs = append(runs, line{first: m, ids: []string{m.id}, text: t, reactions: m.reactions, attachments: m.attachments, count: 1})
 	}
 	order := make([]int, len(runs))
 	for i := range order {

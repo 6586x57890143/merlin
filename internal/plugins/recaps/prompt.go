@@ -102,10 +102,14 @@ type recap struct {
 var (
 	personRe = regexp.MustCompile(`\{(u\d+)\}`)
 	// refsRe is a list of message refs in brackets, which means nothing to
-	// a reader, and bareRe an alias written without its braces. People in
-	// brackets stay, to be named.
+	// a reader, and bareRe an alias written without its braces.
 	refsRe = regexp.MustCompile(`\s*[(\[]\s*m\d+(?:\s*[,;/ ]\s*(?:and\s+)?m\d+)*\s*[)\]]`)
-	bareRe = regexp.MustCompile(`\b[um]\d+\b`)
+	// emptyBrackets is what dropped aliases leave: "( , )".
+	emptyBrackets = regexp.MustCompile(`\s*[(\[][\s,;/]*(?:and\s*)?[\s,;/]*[)\]]`)
+	// markdown is what Discord would format, escaped so a planted message
+	// can't hide text behind a spoiler or break a heading.
+	markdown = strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "\\`", "|", `\|`)
+	bareRe   = regexp.MustCompile(`\b[um]\d+\b`)
 	// mdLink is a masked link, kept as its words.
 	mdLink   = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 	spaceRe  = regexp.MustCompile(`[ \t]{2,}`)
@@ -162,22 +166,25 @@ func tidy(s string, pk packed, n int) string {
 	s = bareLink.ReplaceAllString(s, "")
 	s = refsRe.ReplaceAllString(s, "")
 	s = strings.TrimSpace(spaceRe.ReplaceAllString(punctuation.Replace(s), " "))
+	s = markdown.Replace(s)
 	s = personRe.ReplaceAllStringFunc(s, func(t string) string {
 		if id, ok := pk.users[t[1:len(t)-1]]; ok {
 			return core.MentionUser(id)
 		}
 		return "someone"
 	})
-	// Only what really is an alias here: "m4" may be a rifle.
+	// A bare alias is dropped, never made a mention: "the u2 reunion" must
+	// not name a member. Only what really is an alias here: "m4" may be a
+	// rifle.
 	s = bareRe.ReplaceAllStringFunc(s, func(t string) string {
-		if _, ok := pk.refs[t]; ok {
+		_, ref := pk.refs[t]
+		_, person := pk.users[t]
+		if ref || person {
 			return ""
-		}
-		if id, ok := pk.users[t]; ok {
-			return core.MentionUser(id)
 		}
 		return t
 	})
+	s = emptyBrackets.ReplaceAllString(s, "")
 	s = strings.NewReplacer("{", "", "}", "").Replace(s)
 	s = strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))
 	s = strings.ReplaceAll(strings.ReplaceAll(s, " ,", ","), " .", ".")

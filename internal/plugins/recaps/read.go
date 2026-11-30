@@ -186,8 +186,10 @@ func (p *Plugin) channels(ctx context.Context, guildID, dest string, cfg Config,
 	// leaves time to read, and says partly read if it ran out.
 	actx, cancel := context.WithTimeout(ctx, archivedBudget)
 	defer cancel()
+	// Forums keep no last message in disgo, and all they hold is threads:
+	// they go first.
 	busiest := slices.Clone(chans)
-	slices.SortStableFunc(busiest, func(x, y discord.GuildChannel) int { return cmp.Compare(lastID(y), lastID(x)) })
+	slices.SortStableFunc(busiest, func(x, y discord.GuildChannel) int { return cmp.Compare(threadKey(y), threadKey(x)) })
 	for _, ch := range busiest {
 		if !readable[ch.ID()] {
 			continue
@@ -204,7 +206,7 @@ func (p *Plugin) channels(ctx context.Context, guildID, dest string, cfg Config,
 		got, err := p.history.GetPublicArchivedThreads(ch.ID(), time.Time{}, archivedPage, rest.WithCtx(actx))
 		if err != nil {
 			// A channel merlin may not read is skipped, as in readChannel.
-			partial = partial || !core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeMissingAccess))
+			partial = partial || !unreadable(err)
 			continue
 		}
 		threads = append(threads, got.Threads...)
@@ -326,7 +328,7 @@ func (p *Plugin) readChannel(ctx context.Context, channelID snowflake.ID, from t
 			break
 		}
 		page, err := p.page(ctx, channelID, before)
-		if core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeMissingAccess)) {
+		if unreadable(err) {
 			// A channel merlin itself may not read is not a failed read:
 			// what the recap covers is what she can see.
 			return out, seen, true, nil
@@ -419,4 +421,20 @@ func toMessage(m discord.Message) message {
 		out.text = strings.TrimSpace(out.text + " [poll: " + *m.Poll.Question.Text + "]")
 	}
 	return out
+}
+
+// unreadable is Discord refusing merlin a channel's history: Missing
+// Access, or Missing Permissions for history it can view.
+func unreadable(err error) bool {
+	return core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeMissingAccess)) ||
+		core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeLackPermissionsToPerformAction))
+}
+
+// threadKey orders channels for the archived-thread lookup.
+func threadKey(ch discord.GuildChannel) snowflake.ID {
+	switch ch.(type) {
+	case discord.GuildForumChannel, discord.GuildMediaChannel:
+		return ^snowflake.ID(0)
+	}
+	return lastID(ch)
 }
