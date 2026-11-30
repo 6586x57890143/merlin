@@ -210,6 +210,7 @@ func (p *Plugin) ForgetGuild(guildID string) {
 	p.mu.Unlock()
 	p.forgetJailRole(guildID)
 	p.forgetVacationRole(guildID)
+	p.zip.forget(guildID)
 	p.visibilityMu.Lock()
 	delete(p.visibilityReady, guildID)
 	delete(p.visibilityPending, guildID)

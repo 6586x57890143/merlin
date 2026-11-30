@@ -435,6 +435,31 @@ func (f *fakeOps) CreateRole(guildID snowflake.ID, data discord.RoleCreate) (*di
 	return &out, nil
 }
 
+func (f *fakeOps) UpdateRole(guildID, roleID snowflake.ID, u discord.RoleUpdate) (*discord.Role, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.roles[guildID.String()] {
+		if r.ID != roleID.String() {
+			continue
+		}
+		if u.Name != nil {
+			r.Name = *u.Name
+		}
+		if u.Color != nil {
+			r.Color = *u.Color
+		}
+		if u.Hoist != nil {
+			r.Hoist = *u.Hoist
+		}
+		if u.Permissions != nil {
+			r.Permissions = *u.Permissions
+		}
+		out := r.disgo()
+		return &out, nil
+	}
+	return nil, fmt.Errorf("fakeOps: unknown role %s", roleID)
+}
+
 // UpdateRolePositions applies the positions given and records the call.
 func (f *fakeOps) UpdateRolePositions(guildID snowflake.ID, u []discord.RolePositionUpdate) ([]discord.Role, error) {
 	f.mu.Lock()
@@ -793,6 +818,19 @@ func (f *fakeStore) DueJails(ctx context.Context, guildID string, now time.Time)
 // due, or indefinite. Sorted by user ID rather than the real store's
 // jailed_at DESC purely so test output is stable; the ordering only exists
 // there to decide what falls off the LIMIT, which this fake has no need for.
+func (f *fakeStore) RestampJail(_ context.Context, guildID, userID, jailedBy, reason string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for k, rec := range f.jails {
+		if rec.GuildID == guildID && rec.UserID == userID {
+			rec.JailedBy, rec.Reason, rec.JailedAt = jailedBy, reason, at
+			f.jails[k] = rec
+			return nil
+		}
+	}
+	return ErrNotJailed
+}
+
 func (f *fakeStore) RetargetJails(_ context.Context, guildID, from, to string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

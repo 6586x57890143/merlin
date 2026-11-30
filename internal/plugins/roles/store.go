@@ -104,6 +104,11 @@ type Store interface {
 	// statement and unbounded, returning whose rows moved. Only the zip
 	// script uses it, when its bag is remade (script_zip.go).
 	RetargetJails(ctx context.Context, guildID, from, to string) ([]string, error)
+	// RestampJail rewrites who, why and when of an existing row, leaving
+	// the snapshot: a jail that starts from the zip script's bag is a fresh
+	// sentence and must not carry the bag's "merlin, rezippening, last
+	// Monday". Returns ErrNotJailed if no record exists.
+	RestampJail(ctx context.Context, guildID, userID, jailedBy, reason string, at time.Time) error
 
 	InsertGrant(ctx context.Context, rec GrantRecord) error
 	GetGrant(ctx context.Context, guildID, userID, roleID string) (GrantRecord, bool, error)
@@ -275,6 +280,18 @@ func (s *pgStore) DueJails(ctx context.Context, guildID string, now time.Time) (
 // A guild with more simultaneous jails than this has a raid on its hands and
 // a bigger problem than the tail of the list.
 const maxActiveJailChecks = 200
+
+func (s *pgStore) RestampJail(ctx context.Context, guildID, userID, jailedBy, reason string, at time.Time) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE role_jails SET jailed_by = $3, reason = $4, jailed_at = $5 WHERE guild_id = $1 AND user_id = $2`,
+		guildID, userID, jailedBy, reason, at)
+	if err != nil {
+		return fmt.Errorf("roles store: restamp jail: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotJailed
+	}
+	return nil
+}
 
 func (s *pgStore) RetargetJails(ctx context.Context, guildID, from, to string) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `UPDATE role_jails SET jail_role_id = $3 WHERE guild_id = $1 AND jail_role_id = $2 RETURNING user_id`, guildID, from, to)

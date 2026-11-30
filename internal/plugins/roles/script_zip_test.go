@@ -23,6 +23,7 @@ import (
 // --- fakes ---
 
 type fakeZipStore struct {
+	jails    *fakeStore
 	mu       sync.Mutex
 	cfg      map[string]ZipConfig
 	unzipped map[string]time.Time // guild:user
@@ -87,6 +88,17 @@ func (f *fakeZipStore) UnzippedSince(_ context.Context, g string, since time.Tim
 	}
 	return out, nil
 }
+func (f *fakeZipStore) Zipped(_ context.Context, g, marker string) (bool, error) {
+	f.jails.mu.Lock()
+	defer f.jails.mu.Unlock()
+	for _, rec := range f.jails.jails {
+		if rec.GuildID == g && rec.JailRoleID == marker {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *fakeZipStore) PruneUnzipped(context.Context, time.Time) error { return nil }
 
 type fakeActivity struct {
@@ -131,6 +143,7 @@ func zipFixture(t *testing.T) (*Plugin, *fakeOps, *fakeStore, *fakeAudit, *fakeP
 	scripts.on[zg+":"+scriptZip] = true
 	p.scripts = scripts
 	zs := newFakeZipStore()
+	zs.jails = store
 	act := &fakeActivity{active: map[string]bool{"7000150": true}, counting: rezipNow.AddDate(0, -1, 0)}
 	p.WithZip(zs, act)
 	return p, ops, store, audit, perms, zs, act, scripts
@@ -359,6 +372,9 @@ func TestJailFromTheBagIsAFreshJail(t *testing.T) {
 		if !ok || p.sentenceFor(zg, row.JailRoleID) != jailSentence || row.ReleaseAt == nil || !slices.Equal(row.SnapshotRoleIDs, []string{human, "7000302"}) {
 			t.Fatalf("auto=%v: expected a timed jail keeping the real snapshot, got %+v", auto, row)
 		}
+		if row.Reason != "spam" || row.Reason == rezipReason || !row.JailedAt.Equal(rezipNow) {
+			t.Fatalf("auto=%v: a jail from the bag is restamped as its own, got %+v", auto, row)
+		}
 		got := rec.payloads()
 		if len(got) != 1 || got[0].Kind != "jail" {
 			t.Fatalf("auto=%v: expected one jail on the ledger, got %+v", auto, got)
@@ -562,7 +578,7 @@ func TestUnzipWithTheBagMissing(t *testing.T) {
 	_ = store.InsertJail(context.Background(), JailRecord{GuildID: zg, UserID: "7000140", JailRoleID: cfg.CopyRoleID, SnapshotRoleIDs: []string{human}, JailedBy: core.ActorSystem, Reason: rezipReason})
 	rt := handlerSession(t)
 	p.handleUnzip(context.Background(), topInteraction("unzip"))
-	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{ziploc}) || !rt.said("staff closed") {
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{ziploc}) || !rt.said("Staff's bag") {
 		t.Fatalf("staff's bag must hold, holds %v", got)
 	}
 }
@@ -694,5 +710,96 @@ func TestNudgeOnPost(t *testing.T) {
 	p.HandleMessage(zipMessage("7000150", human))
 	if waitSends(ops, 2) != 1 { // waits out the deadline: nothing more may arrive
 		t.Fatal("no second reply within the hour, none for a hand zip or an ordinary member")
+	}
+}
+
+// TestUnzipGuardHoldsUnderTheClaim: a row that became a jail after
+// /unzip's first look is not released, nor is somebody in staff's bag.
+func TestUnzipGuardHoldsUnderTheClaim(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human, "7000302"}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	stale, _, _ := store.GetJail(context.Background(), zg, "7000140")
+	// A jail lands between the look and the release.
+	_ = store.TransferJail(context.Background(), zg, "7000140", "7000999", nil)
+	ops.setMemberJoined(zg, "7000140", []string{"7000999"}, longAgo())
+	err := p.releaseJailGuarded(context.Background(), zg, "7000140", stale, "7000140", false, p.unzipGuard(zg, ziploc))
+	if !errors.Is(err, errNotUnzippable) {
+		t.Fatalf("expected a refusal, got %v", err)
+	}
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{"7000999"}) {
+		t.Fatalf("the jail must hold, holds %v", got)
+	}
+
+	cfg, _ := zs.ZipConfig(context.Background(), zg)
+	_ = store.TransferJail(context.Background(), zg, "7000140", cfg.CopyRoleID, nil)
+	ops.setMemberJoined(zg, "7000140", []string{ziploc}, longAgo())
+	err = p.releaseJailGuarded(context.Background(), zg, "7000140", stale, "7000140", false, p.unzipGuard(zg, ziploc))
+	if !errors.Is(err, errStaffBag) {
+		t.Fatalf("expected staff's bag to hold, got %v", err)
+	}
+}
+
+// TestMirrorMasksModerationAllows: a channel allow the source carries that
+// moderates is not copied onto the bag; its denies are.
+func TestMirrorMasksModerationAllows(t *testing.T) {
+	p, ops, _, _, _, _, _, _ := zipFixture(t)
+	ops.channel[zipRoom].PermissionOverwrites[0].Allow |= discord.PermissionManageMessages | discord.PermissionManageChannels
+	ops.channel[zipRoom].PermissionOverwrites[0].Deny = discord.PermissionAttachFiles
+	copyID, err := p.syncZipCopy(context.Background(), zg, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ow := ops.overwrites[overwriteKey{zipRoom, copyID}]
+	if ow.allow != discord.PermissionViewChannel|discord.PermissionSendMessages || ow.deny != discord.PermissionAttachFiles {
+		t.Fatalf("copy overwrite %+v", ow)
+	}
+}
+
+// TestCopyFollowsTheSource: an edited or swapped source brings the copy's
+// name, colour and (safe) permissions along.
+func TestCopyFollowsTheSource(t *testing.T) {
+	p, ops, _, _, _, _, _, _ := zipFixture(t)
+	copyID, _ := p.syncZipCopy(context.Background(), zg, true)
+	for _, r := range ops.roles[zg] {
+		if r.ID == ziploc {
+			r.Name, r.Color, r.Permissions = "The Freezer", 0x123456, discord.PermissionViewChannel|discord.PermissionBanMembers
+		}
+	}
+	if _, err := p.syncZipCopy(context.Background(), zg, true); err != nil {
+		t.Fatal(err)
+	}
+	roles, _ := ops.GetRoles(core.ID(zg))
+	cp := findRole(roles, copyID)
+	if cp.Name != "The Freezer (auto)" || cp.Color != 0x123456 || cp.Permissions != discord.PermissionViewChannel {
+		t.Fatalf("copy %+v", cp)
+	}
+}
+
+// TestDeletedEmptyBagStaysGone: with the script off and nobody in it, a
+// deleted bag is let go; with somebody in it, it comes back.
+func TestDeletedEmptyBagStaysGone(t *testing.T) {
+	p, ops, _, _, _, zs, _, scripts := zipFixture(t)
+	copyID, _ := p.syncZipCopy(context.Background(), zg, true)
+	scripts.on[zg+":"+scriptZip] = false
+	ops.deleteRole(zg, copyID)
+	p.remakeOrForget(context.Background(), zg, copyID)
+	if c, _ := zs.ZipConfig(context.Background(), zg); c.CopyRoleID != "" || p.zipCopy(zg) != "" {
+		t.Fatalf("expected the bag forgotten, got %+v", c)
+	}
+}
+
+// TestForgetGuildReregistersTheRezippening: a re-invite gets its job back.
+func TestForgetGuildReregistersTheRezippening(t *testing.T) {
+	p, _, _, _, _, _, _, _ := zipFixture(t)
+	p.reconcileRezip(context.Background(), zg, true, false)
+	p.ForgetGuild(zg)
+	p.zip.mu.Lock()
+	still := p.zip.registered[zg]
+	p.zip.mu.Unlock()
+	if still {
+		t.Fatal("ForgetGuild must drop the registration")
 	}
 }

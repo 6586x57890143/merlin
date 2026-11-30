@@ -83,3 +83,35 @@ zip.nudge:
   - "i can hear you through the plastic. /unzip"
   # blunt
   - "you're zipped. /unzip"
+
+# Said privately to whoever ran /unzip while in the server's own ziploc
+# bag, the one staff close by hand. Not hers to open, and not a scolding.
+zip.staff_bag:
+  # calm
+  - "you're in the server's own bag, which staff closed. that one's theirs to open"
+  - "this bag isn't one of mine: staff put you in it, so ask them"
+  - "staff zipped this one by hand. they're the ones to ask"
+  # neutral
+  - "that's the staff's bag, not mine. ask a mod"
+  - "i can only open my own bags. this one's staff's"
+  # witty
+  - "wrong bag. this one has a staff label on it"
+  - "i'd open it, but it's not my zipper"
+  # blunt
+  - "staff's bag. ask staff"
+
+# Said privately to whoever ran /unzip while they are already being let
+# out, or while something else is changing their roles that moment.
+zip.busy:
+  # calm
+  - "i'm already letting you out. give it a moment"
+  - "one moment, i'm in the middle of your roles already"
+  - "already on it. try again in a few seconds if nothing happens"
+  # neutral
+  - "your roles are being changed right now. try again shortly"
+  - "busy with you already. give it a second"
+  # witty
+  - "the zipper's already moving. patience"
+  - "hands full with your bag already. one sec"
+  # blunt
+  - "already on it"

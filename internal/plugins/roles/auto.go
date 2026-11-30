@@ -116,6 +116,9 @@ func (p *Plugin) JailAutomatic(ctx context.Context, guildID, userID string, dura
 		if _, err := p.transferJailWithDeadline(ctx, guildID, jailTarget{userID: userID, roles: core.IDStrings(member.RoleIDs)}, jailRoleID, &at, false); err != nil {
 			return err
 		}
+		if err := p.store.RestampJail(ctx, guildID, userID, core.ActorSystem, reason, p.now()); err != nil {
+			p.log.Error("roles: restamp a jail from the bag", "guild", guildID, "user", userID, "err", err)
+		}
 		p.publishJailed(ctx, guildID, userID, core.ActorSystem, reason, duration, &at)
 		return nil
 	}

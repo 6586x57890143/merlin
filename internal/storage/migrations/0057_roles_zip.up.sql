@@ -1,13 +1,13 @@
 -- The zip script (internal/plugins/roles/script_zip.go): members who have
 -- gone quiet are bagged at the weekly rezippening and let themselves back
--- out with /roles unzip.
+-- out with /unzip.
 --
 -- A zip is an ordinary role_jails row whose marker is copy_role_id, so the
 -- snapshot of what a member held lives where every other snapshot does.
 -- This table holds only the guild's choices and merlin's copy of the bag:
 -- source_role_id is the guild's own ziploc role (kept for whoever staff bag
 -- by hand, for good), copy_role_id is the one merlin made from it and is
--- the only role a zip ever uses, so /roles unzip can never open the other.
+-- the only role a zip ever uses, so /unzip can never open the other.
 CREATE TABLE IF NOT EXISTS roles_zip_config (
     guild_id       TEXT        PRIMARY KEY,
     source_role_id TEXT        NOT NULL DEFAULT '',

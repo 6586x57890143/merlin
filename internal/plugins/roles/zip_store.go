@@ -33,6 +33,8 @@ type ZipStore interface {
 	MarkUnzipped(ctx context.Context, guildID, userID string, at time.Time) error
 	// UnzippedSince is everyone who let themselves out since since.
 	UnzippedSince(ctx context.Context, guildID string, since time.Time) (map[string]bool, error)
+	// Zipped reports whether any member's row is on marker.
+	Zipped(ctx context.Context, guildID, marker string) (bool, error)
 	// PruneUnzipped drops what no window can still read.
 	PruneUnzipped(ctx context.Context, before time.Time) error
 }
@@ -108,6 +110,14 @@ func (s *pgZipStore) UnzippedSince(ctx context.Context, guildID string, since ti
 		out[id] = true
 	}
 	return out, nil
+}
+
+func (s *pgZipStore) Zipped(ctx context.Context, guildID, marker string) (bool, error) {
+	var held bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM role_jails WHERE guild_id = $1 AND jail_role_id = $2)`, guildID, marker).Scan(&held); err != nil {
+		return false, fmt.Errorf("roles store: read zipped: %w", err)
+	}
+	return held, nil
 }
 
 func (s *pgZipStore) PruneUnzipped(ctx context.Context, before time.Time) error {

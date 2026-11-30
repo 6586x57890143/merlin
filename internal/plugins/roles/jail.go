@@ -771,6 +771,16 @@ func (p *Plugin) releaseJail(ctx context.Context, guildID, userID string, rec Ja
 }
 
 func (p *Plugin) releaseJailChecked(ctx context.Context, guildID, userID string, rec JailRecord, actor string, dueOnly bool) error {
+	return p.releaseJailGuarded(ctx, guildID, userID, rec, actor, dueOnly, nil)
+}
+
+// releaseGuard decides, under the member claim and against the row and
+// roles as they are now, whether a release may go ahead, and whether the
+// marker should be put back first. /unzip uses it (script_zip.go): a check
+// made before the claim can be overtaken by a jail landing on the same row.
+type releaseGuard func(rec JailRecord, held []string) (restoreMarker bool, err error)
+
+func (p *Plugin) releaseJailGuarded(ctx context.Context, guildID, userID string, rec JailRecord, actor string, dueOnly bool, guard releaseGuard) error {
 	// The timer and the sweep can both arrive at a row that has just come
 	// due; the second one finds it claimed and leaves it to the first.
 	key := jailKey(guildID, userID)
@@ -810,6 +820,18 @@ func (p *Plugin) releaseJailChecked(ctx context.Context, guildID, userID string,
 		return fmt.Errorf("roles: fetch member %s for release: %w", userID, err)
 	}
 
+	if guard != nil {
+		restoreMarker, err := guard(rec, core.IDStrings(member.RoleIDs))
+		if err != nil {
+			return err
+		}
+		if restoreMarker && !slices.Contains(core.IDStrings(member.RoleIDs), rec.JailRoleID) {
+			if err := p.ops(guildID).AddMemberRole(core.ID(guildID), core.ID(userID), core.ID(rec.JailRoleID), rest.WithReason("putting the marker back to release")); err != nil {
+				return fmt.Errorf("roles: put the marker back for release: %w", err)
+			}
+			member.RoleIDs = append(member.RoleIDs, core.ID(rec.JailRoleID))
+		}
+	}
 	if !slices.Contains(core.IDStrings(member.RoleIDs), rec.JailRoleID) {
 		p.log.Info("roles: jail marker already gone, treating as already released", "guild", guildID, "user", userID)
 		return p.store.DeleteJail(ctx, guildID, userID)

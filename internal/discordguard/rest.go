@@ -336,6 +336,16 @@ func (o *GuildOps) CreateRole(guildID snowflake.ID, r discord.RoleCreate) (*disc
 	})
 }
 
+// UpdateRole edits a role's name, colour, permissions and the like.
+func (o *GuildOps) UpdateRole(guildID, roleID snowflake.ID, r discord.RoleUpdate) (*discord.Role, error) {
+	if err := known(guildID, roleID); err != nil {
+		return nil, err
+	}
+	return gatedDetail(o, opRoleEdit, guildID, describe("role="+roleID.String(), r), func() (*discord.Role, error) {
+		return o.guard.rest.UpdateRole(guildID, roleID, r)
+	})
+}
+
 // UpdateRolePositions moves roles in the hierarchy. Same budget as an
 // edit, since to Discord it is one: a PATCH on the roles collection.
 func (o *GuildOps) UpdateRolePositions(guildID snowflake.ID, u []discord.RolePositionUpdate) ([]discord.Role, error) {

@@ -129,6 +129,9 @@ func (p *Plugin) jailMany(ctx context.Context, guildID, jailRoleID string,
 				if p.sentenceFor(guildID, existing.JailRoleID) == zipSentence {
 					// Out of the bag and into this: a first sentence, worded and
 					// recorded as one, since a zip never was (script_zip.go).
+					if serr := p.store.RestampJail(ctx, guildID, t.userID, actorID, reason, p.now()); serr != nil {
+						p.log.Error("roles: restamp a jail from the bag", "guild", guildID, "user", t.userID, "err", serr)
+					}
 					p.publishSentence(ctx, guildID, jailRoleID, t.userID, actorID, reason, duration, releaseAt)
 					res.jailed = append(res.jailed, t.userID)
 					continue

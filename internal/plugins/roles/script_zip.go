@@ -148,6 +148,12 @@ var monday = time.Monday
 // rezipSchedule is the rezippening: Sunday night into Monday, 05:30 UTC.
 var rezipSchedule = core.CalendarSchedule{Weekday: &monday, HourUTC: 5, MinuteUTC: 30}
 
+// What /unzip finds under the claim that stops it.
+var (
+	errNotUnzippable = errors.New("roles: not a bag the member may open")
+	errStaffBag      = errors.New("roles: in the server's own bag")
+)
+
 var errZipOff = errors.New("the zip script is off in this server: turn it on under Scripts on `/roles settings`")
 
 // zipSentence is a zip's row in the sentence table. No voice keys: a zip
@@ -180,7 +186,7 @@ type zipState struct {
 	// zip reading as a jail for the life of the process.
 	copyRole   map[string]string
 	registered map[string]bool
-	// shown is when /rezippening last posted in each channel, nudged when
+	// shown is when /rezippening last posted in each guild, nudged when
 	// each bagged member was last reminded.
 	shown, nudged map[string]time.Time
 	// syncMu serialises making and mirroring the copy, so two clicks never
@@ -204,11 +210,13 @@ func (z *zipState) claimNudge(key string, now time.Time) bool {
 	return true
 }
 
-// countdownCooldown is how long a channel waits between public countdowns.
+// countdownCooldown is how long a guild waits between public countdowns.
+// Per guild rather than per channel: every thread is a channel, and each
+// public answer is a 600-frame render.
 const countdownCooldown = 5 * time.Minute
 
-// claimShow reports whether channelID may have a public countdown now, and
-// if so records it.
+// claimShow reports whether key may have a public countdown now, and if so
+// records it.
 func (z *zipState) claimShow(channelID string, now time.Time) bool {
 	z.mu.Lock()
 	defer z.mu.Unlock()
@@ -369,10 +377,7 @@ func (p *Plugin) syncZipCopy(ctx context.Context, guildID string, mirror bool) (
 		// role, /zip is a mod's command, and a copy of a role carrying
 		// Administrator or Manage Roles would let a mod hand those out.
 		perms := src.Permissions & zipSafePerms
-		name := src.Name + zipCopySuffix
-		if r := []rune(name); len(r) > 100 {
-			name = string(r[:100])
-		}
+		name := zipCopyName(src.Name)
 		made, err := ops.CreateRole(core.ID(guildID), discord.RoleCreate{
 			Name: name, Color: src.Color, Hoist: src.Hoist, Permissions: &perms,
 		})
@@ -392,6 +397,15 @@ func (p *Plugin) syncZipCopy(ctx context.Context, guildID string, mirror bool) (
 	}
 	p.zip.setCopy(guildID, cp.ID.String())
 	if mirror {
+		// Keep the copy in step with the role it copies, which may have been
+		// edited or swapped for another on the panel since it was made.
+		name, perms := zipCopyName(src.Name), src.Permissions&zipSafePerms
+		if cp.Name != name || cp.Color != src.Color || cp.Hoist != src.Hoist || cp.Permissions != perms {
+			hoist, color := src.Hoist, src.Color
+			if _, err := ops.UpdateRole(core.ID(guildID), cp.ID, discord.RoleUpdate{Name: &name, Color: &color, Hoist: &hoist, Permissions: &perms}); err != nil {
+				return cp.ID.String(), fmt.Errorf("roles: bring the bag's copy up to date: %w", err)
+			}
+		}
 		if _, err := p.mirrorOverwrites(guildID, src.ID.String(), cp.ID.String()); err != nil {
 			return cp.ID.String(), err
 		}
@@ -413,16 +427,22 @@ func (p *Plugin) mirrorOverwrites(guildID, sourceID, copyID string) (changed int
 	for _, ch := range channels {
 		src := findOverwrite(ch, sourceID, discord.PermissionOverwriteTypeRole)
 		cp := findOverwrite(ch, copyID, discord.PermissionOverwriteTypeRole)
+		// Denies copy as they are; allows only what an ordinary member could
+		// hold, for the same reason as the copy's guild permissions.
+		var allow discord.Permissions
+		if src != nil {
+			allow = src.Allow & zipSafePerms
+		}
 		var werr error
 		switch {
 		case src == nil && cp == nil:
 			continue
 		case src == nil:
 			werr = ops.DeletePermissionOverwrite(ch.ID(), core.ID(copyID))
-		case cp != nil && cp.Allow == src.Allow && cp.Deny == src.Deny:
+		case cp != nil && cp.Allow == allow && cp.Deny == src.Deny:
 			continue
 		default:
-			werr = setOverwrite(ops, ch.ID(), core.ID(copyID), discord.PermissionOverwriteTypeRole, src.Allow, src.Deny)
+			werr = setOverwrite(ops, ch.ID(), core.ID(copyID), discord.PermissionOverwriteTypeRole, allow, src.Deny)
 		}
 		if werr != nil {
 			p.log.Error("roles: zip: mirror overwrite", "guild", guildID, "channel", ch.ID(), "err", werr)
@@ -454,6 +474,16 @@ func (p *Plugin) moveZipped(ctx context.Context, guildID, oldCopy, newCopy strin
 	}
 }
 
+// zipCopyName is the copy's name for a source named name, within
+// Discord's 100 characters.
+func zipCopyName(name string) string {
+	name += zipCopySuffix
+	if r := []rune(name); len(r) > 100 {
+		name = string(r[:100])
+	}
+	return name
+}
+
 // zipSafePerms is every guild permission the bag's copy may carry: the
 // ones an ordinary member holds (permBits) less anything that moderates.
 var zipSafePerms = func() discord.Permissions {
@@ -473,10 +503,37 @@ func (p *Plugin) zipRoleDeleted(guildID, roleID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		if _, err := p.syncZipCopy(ctx, guildID, true); err != nil {
-			p.log.Error("roles: zip: remake the bag", "guild", guildID, "err", err)
-		}
+		p.remakeOrForget(ctx, guildID, roleID)
 	}()
+}
+
+// remakeOrForget answers the deletion of guildID's bag, roleID.
+func (p *Plugin) remakeOrForget(ctx context.Context, guildID, roleID string) {
+	// Nobody in it and the script off is an admin cleaning up: let the
+	// role go. An unreadable answer remakes it, the direction that
+	// strands nobody.
+	if !p.scriptOn(ctx, guildID, scriptZip) {
+		if held, err := p.zips.Zipped(ctx, guildID, roleID); err == nil && !held {
+			if err := p.zips.SetZipCopy(ctx, guildID, ""); err != nil {
+				p.log.Error("roles: zip: forget the deleted bag", "guild", guildID, "err", err)
+				return
+			}
+			p.zip.setCopy(guildID, "")
+			return
+		}
+	}
+	if _, err := p.syncZipCopy(ctx, guildID, true); err != nil {
+		p.log.Error("roles: zip: remake the bag", "guild", guildID, "err", err)
+	}
+}
+
+// forget drops what this process knows of guildID's zip script, so a
+// re-invite registers the rezippening again (ForgetGuild).
+func (z *zipState) forget(guildID string) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	delete(z.registered, guildID)
+	delete(z.copyRole, guildID)
 }
 
 // lastRezip is the most recent rezippening at or before now.
@@ -636,7 +693,7 @@ func (p *Plugin) registerZipCommands() {
 	}
 	p.commands.RegisterCommand(p.Name(), discord.SlashCommandCreate{
 		Name:        "zip",
-		Description: "zip script: put up to 5 members in the ziploc bag until they /unzip",
+		Description: "zip script: bag up to 5 members until a mod releases them with /roles release",
 		Options: []discord.ApplicationCommandOption{
 			user("user", "The member to bag", true),
 			user("user2", "A second member", false),
@@ -656,8 +713,9 @@ func (p *Plugin) registerZipCommands() {
 	p.commands.HandleIx("rezippening", "", core.PermSpec{Tier: core.TierPublic}, p.handleRezippening)
 }
 
-// handleZip is /zip: a mod bags members by hand, onto merlin's copy, so
-// they can let themselves out like anyone the rezippening caught.
+// handleZip is /zip: a mod bags members by hand, onto merlin's copy. A
+// hand zip is the mod's decision, so only a mod undoes it (/roles release):
+// /unzip opens only what the rezippening closed (selfUnzippable).
 func (p *Plugin) handleZip(ctx context.Context, ix *core.Ix) {
 	userIDs := collectJailUserIDs(ix.Args())
 	if len(userIDs) == 0 {
@@ -738,50 +796,49 @@ func (p *Plugin) handleUnzip(ctx context.Context, ix *core.Ix) {
 		ix.RespondErr("Couldn't check", err)
 		return
 	}
-	copyID := p.zipCopy(g)
-	notZipped := func() {
+	if !ok || !p.selfUnzippable(g, rec) {
 		if err := ix.RespondEmbed(core.Embed(core.ColorInfo, "Not zipped", p.voice.Line(ctx, g, voice.KeyZipNotZipped, nil))); err != nil {
 			p.log.Error("roles: zip: unzip reply failed", "guild", g, "err", err)
 		}
-	}
-	if !ok || !p.selfUnzippable(g, rec) {
-		notZipped()
 		return
 	}
 	if err := ix.Defer(); err != nil {
 		p.log.Error("roles: zip: defer unzip failed", "guild", g, "err", err)
 		return
 	}
-	// releaseJail only gives roles back to somebody still wearing the
-	// marker: without it the row reads as a mod having let them out by hand
-	// and is dropped with nothing restored. A zip row on the current bag
-	// whose bag is missing is merlin's own doing (a remade bag that didn't
-	// land), so the bag goes back on first. The one exception is somebody
-	// staff moved into the server's own bag: that is a decision, not a gap.
-	member, err := p.ops(g).GetMember(core.ID(g), core.ID(u))
+	say := func(color int, title string, key voice.Key) {
+		if err := ix.FollowUpEmbed(core.Embed(color, title, p.voice.Line(ctx, g, key, nil))); err != nil {
+			p.log.Error("roles: zip: unzip follow-up failed", "guild", g, "err", err)
+		}
+	}
+	cfg, err := p.zips.ZipConfig(ctx, g)
 	if err != nil {
 		_ = ix.FollowUpErr("Couldn't unzip", err)
 		return
 	}
-	if held := core.IDStrings(member.RoleIDs); !slices.Contains(held, copyID) {
-		cfg, err := p.zips.ZipConfig(ctx, g)
-		if err != nil {
-			_ = ix.FollowUpErr("Couldn't unzip", err)
-			return
-		}
-		if cfg.SourceRoleID != "" && slices.Contains(held, cfg.SourceRoleID) {
-			_ = ix.FollowUpErr("Couldn't unzip", errors.New("you're in the server's own bag, which staff closed; ask them"))
-			return
-		}
-		if err := p.ops(g).AddMemberRole(core.ID(g), core.ID(u), core.ID(copyID), rest.WithReason("zip: putting the bag back to unzip")); err != nil {
-			_ = ix.FollowUpErr("Couldn't unzip", err)
-			return
-		}
-	}
-	if err := p.releaseJail(ctx, g, u, rec, u); err != nil {
-		if errors.Is(err, errReleaseInProgress) {
-			err = errors.New("you're already being let out; give it a moment")
-		}
+	// Everything is decided again under the member claim, against the row
+	// and roles as they are then: the check above can be overtaken by a jail
+	// landing on this row in the meantime, and a release that trusted it
+	// would let a member walk out of that jail.
+	//
+	// releaseJail only gives roles back to somebody still wearing the
+	// marker: without it the row reads as a mod having let them out by hand
+	// and is dropped with nothing restored. A rezippening row whose bag is
+	// missing is merlin's own gap (a remade bag that didn't land), so the
+	// bag goes back on first. The exception is somebody staff moved into
+	// the server's own bag: that is a decision, not a gap.
+	err = p.releaseJailGuarded(ctx, g, u, rec, u, false, p.unzipGuard(g, cfg.SourceRoleID))
+	switch {
+	case errors.Is(err, errNotUnzippable):
+		say(core.ColorInfo, "Not zipped", voice.KeyZipNotZipped)
+		return
+	case errors.Is(err, errStaffBag):
+		say(core.ColorInfo, "Staff's bag", voice.KeyZipStaffBag)
+		return
+	case errors.Is(err, errReleaseInProgress):
+		say(core.ColorInfo, "Already on it", voice.KeyZipBusy)
+		return
+	case err != nil:
 		_ = ix.FollowUpErr("Couldn't unzip", err)
 		return
 	}
@@ -790,9 +847,21 @@ func (p *Plugin) handleUnzip(ctx context.Context, ix *core.Ix) {
 	if err := p.zips.MarkUnzipped(writeCtx, g, u, p.now()); err != nil {
 		p.log.Error("roles: zip: record unzip", "guild", g, "user", u, "err", err)
 	}
-	embed := core.Embed(core.ColorSuccess, "Unzipped", p.voice.Line(ctx, g, voice.KeyZipUnzipped, nil))
-	if err := ix.FollowUpEmbed(embed); err != nil {
-		p.log.Error("roles: zip: unzip follow-up failed", "guild", g, "err", err)
+	say(core.ColorSuccess, "Unzipped", voice.KeyZipUnzipped)
+}
+
+// unzipGuard is what /unzip checks under the member claim: the row is
+// still one the rezippening wrote, and the member isn't in staff's own bag
+// (sourceRoleID). A missing bag on such a row is put back before release.
+func (p *Plugin) unzipGuard(guildID, sourceRoleID string) releaseGuard {
+	return func(now JailRecord, held []string) (bool, error) {
+		if !p.selfUnzippable(guildID, now) {
+			return false, errNotUnzippable
+		}
+		if sourceRoleID != "" && slices.Contains(held, sourceRoleID) {
+			return false, errStaffBag
+		}
+		return true, nil
 	}
 }
 
@@ -809,7 +878,7 @@ func (p *Plugin) handleRezippening(ctx context.Context, ix *core.Ix) {
 	}
 	now := p.now()
 	next := rezipSchedule.Next(now)
-	if !p.zip.claimShow(ix.ChannelID, now) {
+	if !p.zip.claimShow(ix.GuildID, now) {
 		// Shown here a moment ago: the live timestamp, privately, rather
 		// than another public gif.
 		line := p.voice.Line(ctx, ix.GuildID, voice.KeyZipCountdown, map[string]string{"when": fmt.Sprintf("<t:%d:R>", next.Unix())})

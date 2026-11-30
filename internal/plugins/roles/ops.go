@@ -38,6 +38,9 @@ type DiscordMemberOps interface {
 	DisconnectMember(guildID, userID snowflake.ID) error
 	GetRoles(guildID snowflake.ID) ([]discord.Role, error)
 	CreateRole(guildID snowflake.ID, r discord.RoleCreate) (*discord.Role, error)
+	// UpdateRole is used only by the zip script, to keep its bag's copy
+	// in step with the role it copies.
+	UpdateRole(guildID, roleID snowflake.ID, r discord.RoleUpdate) (*discord.Role, error)
 	// UpdateRolePositions is used only by the eternal-role script, to put a
 	// recreated role directly above the one it replaces. Discord accepts a
 	// partial list, so the call names just the role being moved.

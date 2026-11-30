@@ -52,6 +52,7 @@ func callEveryWrite(o *GuildOps) []error {
 	add(o.UpdateMember(100, 3, discord.MemberUpdate{}))
 	add(o.CreateRole(100, discord.RoleCreate{}))
 	add(o.UpdateRolePositions(100, nil))
+	add(o.UpdateRole(100, 6, discord.RoleUpdate{}))
 	add(o.CreatePostInThreadChannel(2, discord.ThreadChannelPostCreate{}))
 	add(o.UpdateMessage(2, 4, discord.MessageUpdate{}))
 	return errs

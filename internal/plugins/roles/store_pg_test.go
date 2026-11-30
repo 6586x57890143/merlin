@@ -199,4 +199,21 @@ func TestZipRowsThroughPostgres(t *testing.T) {
 	if rec, _, _ := store.GetJail(ctx, guild, "j"); rec.JailRoleID != "nest" {
 		t.Fatal("retarget touched another marker")
 	}
+	zs := NewPostgresZipStore(pool)
+	if held, err := zs.Zipped(ctx, guild, "bag2"); err != nil || !held {
+		t.Fatalf("zipped: %v %v", held, err)
+	}
+	if held, _ := zs.Zipped(ctx, guild, "bag"); held {
+		t.Fatal("nothing should be left on the old bag")
+	}
+	at := now.Add(time.Minute).UTC().Truncate(time.Microsecond)
+	if err := store.RestampJail(ctx, guild, "z0", "mod", "raid", at); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _, _ := store.GetJail(ctx, guild, "z0"); rec.JailedBy != "mod" || rec.Reason != "raid" || !rec.JailedAt.Equal(at) {
+		t.Fatalf("restamp: %+v", rec)
+	}
+	if err := store.RestampJail(ctx, guild, "nobody", "m", "r", at); !errors.Is(err, ErrNotJailed) {
+		t.Fatalf("restamp of nobody: %v", err)
+	}
 }
