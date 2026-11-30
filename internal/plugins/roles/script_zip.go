@@ -137,10 +137,11 @@ const (
 	// zipCopySuffix marks merlin's copy in the role list.
 	zipCopySuffix = " (auto)"
 	// maxZipPerRun bounds one rezippening. Each zip is a member fetch and a
-	// role edit, and the run has the scheduler's jobTimeout to do them in.
-	// ponytail: the rest wait a week. Resume within the run if a guild
-	// ever has more quiet members than this in one week.
-	maxZipPerRun = 300
+	// role edit, and discordguard allows a guild 120 member edits an hour
+	// (opMemberEdit), which /unzip, jail and release share: half of that, so
+	// a run never starves the rest. ponytail: the rest wait a week; spread
+	// a run over hours if a guild's backlog ever needs it.
+	maxZipPerRun = 60
 	// rezipLateness is how late a rezippening may still run. Past it (the
 	// bot was down over Monday morning, or the job was just registered) the
 	// week is skipped rather than bagging people at a time nobody expects.
@@ -793,7 +794,10 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 	if err := p.zips.PruneUnzipped(writeCtx, now.AddDate(0, 0, -maxInactiveDays)); err != nil {
 		p.log.Error("roles: zip: prune unzips", "guild", guildID, "err", err)
 	}
-	detail := fmt.Sprintf("zipped=%d failed=%d quiet_days=%d bag=%s", len(zipped), failed, cfg.InactiveDays, core.MentionRole(copyID))
+	detail := fmt.Sprintf("zipped=%d failed=%d quiet_days=%d", len(zipped), failed, cfg.InactiveDays)
+	if copyID != "" {
+		detail += " bag=" + core.MentionRole(copyID)
+	}
 	if n := unseen(); n > 0 {
 		detail += fmt.Sprintf(" spared_unseen=%d", n)
 	}
@@ -1127,6 +1131,19 @@ func (p *Plugin) takeOverZip(ctx context.Context, guildID, userID, actor string)
 	if err != nil || !ok || !p.selfUnzippable(guildID, rec) {
 		return false, err
 	}
+	// The bag must actually be on them before the row says a mod put it
+	// there: somebody who left and came back holds nothing, and restamping
+	// would also erase the rejoin that lets their roles back out later.
+	member, err := p.ops(guildID).GetMember(core.ID(guildID), core.ID(userID))
+	if err != nil {
+		return false, err
+	}
+	held := core.IDStrings(member.RoleIDs)
+	if want, _ := jailRoles(p.perms, guildID, rec.JailRoleID, held); !sameRoleSet(want, held) {
+		if _, err := p.stripToJailRoles(guildID, userID, want); err != nil {
+			return false, err
+		}
+	}
 	if err := p.store.RestampJail(ctx, guildID, userID, actor, zipHandReason, p.now()); err != nil {
 		return false, err
 	}
@@ -1210,8 +1227,7 @@ func (p *Plugin) handleRezippening(ctx context.Context, ix *core.Ix) {
 		return
 	}
 	when := fmt.Sprintf("<t:%d:R>", next.Unix())
-	body := p.voice.Line(ctx, ix.GuildID, voice.KeyZipCountdown, map[string]string{"when": when}) +
-		fmt.Sprintf("\n-# <t:%d:F>, every week", next.Unix())
+	body := p.voice.Line(ctx, ix.GuildID, voice.KeyZipCountdown, map[string]string{"when": when})
 	embed := core.Embed(core.ColorInfo, "The rezippening", body)
 	gif, err := renderCountdown(now, next)
 	if err != nil {

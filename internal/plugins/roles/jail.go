@@ -435,7 +435,13 @@ func (p *Plugin) stripToJailRoles(guildID, userID string, newRoles []string) (*d
 		}
 		return nil, err
 	}
-	p.disconnectFromVoice(guildID, userID)
+	// A bag needs no voice kick: the rezippening bags only people who
+	// weren't in voice all window, and the kick is a member edit of its own
+	// against the guild's hourly budget, which a run would otherwise spend
+	// twice per member.
+	if len(newRoles) == 0 || !p.zipBags(guildID).holds(newRoles[0]) {
+		p.disconnectFromVoice(guildID, userID)
+	}
 	return m, nil
 }
 
@@ -810,6 +816,9 @@ func (p *Plugin) releaseJailGuarded(ctx context.Context, guildID, userID string,
 		// a rejoin), not a mod letting them out by hand: a mod's
 		// /roles release then restores rather than drops the only snapshot.
 		guard = func(now JailRecord, member *discord.Member) (bool, error) {
+			if slices.Contains(core.IDStrings(member.RoleIDs), now.JailRoleID) {
+				return false, nil // wearing the bag: nothing to decide
+			}
 			return p.zipGap(guildID, now, member)
 		}
 	}

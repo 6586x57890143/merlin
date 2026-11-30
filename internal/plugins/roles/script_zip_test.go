@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1322,5 +1323,60 @@ func TestSkippedWeekTouchesNothing(t *testing.T) {
 	}
 	if c, _ := zs.ZipConfig(context.Background(), zg); c.CopyRoleID != "" {
 		t.Fatalf("bag recorded: %+v", c)
+	}
+}
+
+// TestTakeOverPutsTheBagBackOn: a mod's /zip on a rezippened member who
+// left and came back bags them for real before the row says so.
+func TestTakeOverPutsTheBagBackOn(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human, "7000302"}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := zs.ZipConfig(context.Background(), zg)
+	ops.setMemberJoined(zg, "7000140", nil, rezipNow.Add(time.Hour))
+	if taken, err := p.takeOverZip(context.Background(), zg, "7000140", "7000101"); !taken || err != nil {
+		t.Fatalf("take over: %v %v", taken, err)
+	}
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{cfg.CopyRoleID}) {
+		t.Fatalf("expected the bag on, holds %v", got)
+	}
+	rec, _, _ := store.GetJail(context.Background(), zg, "7000140")
+	if !slices.Equal(rec.SnapshotRoleIDs, []string{human, "7000302"}) {
+		t.Fatalf("snapshot must survive: %+v", rec)
+	}
+}
+
+// TestBaggingSkipsTheVoiceKick: each kick is a member edit of its own
+// against the guild's hourly budget, and a quiet member isn't in voice.
+func TestBaggingSkipsTheVoiceKick(t *testing.T) {
+	p, ops, _, _, _, _, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	if len(ops.voiceKickCalls) != 0 {
+		t.Fatalf("voice kicks: %v", ops.voiceKickCalls)
+	}
+}
+
+// TestRezipCapsTheRun: never more member edits than the cap in one run.
+func TestRezipCapsTheRun(t *testing.T) {
+	p, ops, store, _, _, _, _, _ := zipFixture(t)
+	for i := range maxZipPerRun + 5 {
+		ops.setMemberJoined(zg, strconv.Itoa(7100000+i), []string{human}, longAgo())
+	}
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for i := range maxZipPerRun + 5 {
+		if _, ok, _ := store.GetJail(context.Background(), zg, strconv.Itoa(7100000+i)); ok {
+			n++
+		}
+	}
+	if n != maxZipPerRun {
+		t.Fatalf("bagged %d, cap %d", n, maxZipPerRun)
 	}
 }
