@@ -92,8 +92,8 @@ func TestAMemberAllowedButTheirRoleDenied(t *testing.T) {
 	}
 }
 
-// A staff room gets no recap, reads nothing and pays nothing.
-func TestAStaffRoomGetsNoRecap(t *testing.T) {
+// A staff room gets a recap of what its readers can read.
+func TestAStaffRoomGetsARecap(t *testing.T) {
 	r := newRig(t)
 	publicGuild(r)
 	r.talk(conversation(general, 30, "season")...)
@@ -101,7 +101,7 @@ func TestAStaffRoomGetsNoRecap(t *testing.T) {
 	ix.ChannelID = staff
 	r.p.handleShow(context.Background(), ix)
 	r.p.wg.Wait()
-	if !strings.Contains(w.All(), "every member can read") || r.engine.asked() != 0 || r.history.read(general) || r.p.claim(guild) != "" {
+	if r.engine.asked() != 1 || !r.history.read(general) || r.p.claim(guild) != "" {
 		t.Fatalf("%s", w.All())
 	}
 }

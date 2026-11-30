@@ -77,15 +77,9 @@ func TestWithinIsTheAudienceOfWhereItLands(t *testing.T) {
 	}
 }
 
-func TestOrdinaryIsAMemberWithOrWithoutTheRole(t *testing.T) {
+func TestAccess(t *testing.T) {
 	a := roleAccess(true)
-	if !a.ordinary(channel(gated, discord.ChannelTypeGuildText, "", now, deny(guild, discord.PermissionViewChannel), allow(memberRole, view))) {
-		t.Error("a members-only channel is not ordinary")
-	}
-	if a.ordinary(channel(staff, discord.ChannelTypeGuildText, "", now, deny(guild, discord.PermissionViewChannel), allow(modRole, view))) {
-		t.Error("a staff room is ordinary")
-	}
-	if a.ordinary(channel(general, discord.ChannelTypeGuildText, "", now, deny(guild, discord.PermissionReadMessageHistory))) {
+	if a.has(channel(general, discord.ChannelTypeGuildText, "", now, deny(guild, discord.PermissionReadMessageHistory)), who{}, readPerms) {
 		t.Error("a channel without history is readable")
 	}
 	if roleAccess(false).member != 0 {
@@ -96,9 +90,7 @@ func TestOrdinaryIsAMemberWithOrWithoutTheRole(t *testing.T) {
 	}
 }
 
-// Nothing is read that the readers of where it lands couldn't see, and a
-// room ordinary members can't read, the jail or a staff room, takes no
-// recap at all.
+// Any room takes a recap, and nothing goes in that its readers couldn't see.
 func TestARecapReadsOnlyWhatItsReadersCanSee(t *testing.T) {
 	r := newRig(t)
 	r.p.memberRole = func(string) string { return memberRole }
@@ -127,21 +119,24 @@ func TestARecapReadsOnlyWhatItsReadersCanSee(t *testing.T) {
 	if ids, err := read(general); err != nil || !slices.Equal(ids, []string{general}) {
 		t.Fatalf("from general: %v %v", ids, err)
 	}
-	if ids, err := read(jail); err != errNotHere {
+	// The jailed can't read #general, so a recap in the jail room leaves it out.
+	if ids, err := read(jail); err != nil || !slices.Equal(ids, []string{jail}) {
 		t.Fatalf("the jail room reads %v %v", ids, err)
 	}
 	// The jailed can read the nsfw room, and not #general.
 	if ids, err := read(nsfwRoom); err != nil || !slices.Equal(ids, []string{nsfwRoom}) {
 		t.Fatalf("an nsfw room reads %v %v", ids, err)
 	}
-	if _, err := read(staff); err != errNotHere {
-		t.Fatalf("a staff room: %v", err)
+	// Nobody but administrators reads the staff room, so a recap there reads
+	// all that isn't nsfw.
+	if ids, err := read(staff); err != nil || !slices.Equal(ids, []string{general, staff, jail}) {
+		t.Fatalf("a staff room reads %v %v", ids, err)
 	}
 	if _, err := read("999"); err != errNotHere {
 		t.Fatalf("an unknown channel: %v", err)
 	}
 	w := r.show(t, member) // asked from #101, which nobody listed
-	if !strings.Contains(w.All(), "every member can read") {
+	if !strings.Contains(w.All(), "couldn't find this channel") {
 		t.Fatal(w.All())
 	}
 }
@@ -255,5 +250,46 @@ func TestAskedFromAnArchivedThread(t *testing.T) {
 	r.history.archived = []discord.GuildThread{th.(discord.GuildThread)}
 	if _, _, _, err := r.p.channels(context.Background(), guild, "405", Config{}, now.Add(-24*time.Hour)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The usual server: @everyone sees nothing, a "verified" role that is not
+// the configured member role opens the channels, and one channel is for a
+// smaller role. A recap in #general reads what verified members read and
+// leaves the smaller room out. One in the smaller room leaves #general out
+// too: its role alone doesn't open #general, and merlin can't know every
+// holder is also verified.
+func TestARoleGatedServer(t *testing.T) {
+	const verified, vip, lounge = "70", "71", "320"
+	r := newRig(t)
+	r.history.roles = []discord.Role{
+		{ID: snowflake.MustParse(guild)},
+		{ID: snowflake.MustParse(verified), Permissions: view},
+		{ID: snowflake.MustParse(vip), Permissions: view},
+	}
+	busy := now.Add(-time.Minute)
+	closed := deny(guild, discord.PermissionViewChannel)
+	r.history.channels = []discord.GuildChannel{
+		channel(general, discord.ChannelTypeGuildText, "", busy, closed, allow(verified, view)),
+		channel(art, discord.ChannelTypeGuildText, "", busy, closed, allow(verified, view)),
+		channel(lounge, discord.ChannelTypeGuildText, "", busy, closed, deny(verified, discord.PermissionViewChannel), allow(vip, view)),
+	}
+	read := func(dest string) []string {
+		chans, _, _, err := r.p.channels(context.Background(), guild, dest, Config{}, now.Add(-24*time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, c := range chans {
+			ids = append(ids, c.ID().String())
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	if ids := read(general); !slices.Equal(ids, []string{general, art}) {
+		t.Fatalf("from #general: %v", ids)
+	}
+	if ids := read(lounge); !slices.Equal(ids, []string{lounge}) {
+		t.Fatalf("from the lounge: %v", ids)
 	}
 }
