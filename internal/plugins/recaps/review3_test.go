@@ -99,7 +99,7 @@ func TestAStaffRoomIsRefusedPrivately(t *testing.T) {
 	ix, w := paneltest.IxCommand(t, member, "recap", nil)
 	ix.ChannelID = staff
 	r.p.handleShow(context.Background(), ix)
-	if !strings.Contains(w.All(), `"flags":64`) || strings.Contains(w.All(), `"type":5`) || !r.p.claim(guild) {
+	if !strings.Contains(w.All(), `"flags":64`) || strings.Contains(w.All(), `"type":5`) || r.p.claim(guild) != "" {
 		t.Fatalf("%s", w.All())
 	}
 }

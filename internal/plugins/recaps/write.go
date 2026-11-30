@@ -52,7 +52,7 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config) 
 	}
 	pk := pack(o.plan, rd.names, cfg.OptOutUserIDs)
 	o.sent = pk.sent
-	a, err := p.engine.Ask(ctx, guildID, prompt(o.plan, pk, cfg.Focus, ""))
+	a, err := p.engine.Ask(ctx, guildID, prompt(o.plan, pk, cfg.Focus))
 	o.cost = a.Cost
 	if err != nil {
 		return o, err
@@ -102,6 +102,7 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		return
 	}
 	run.MessageID = id
+	p.asked(ix.GuildID, ix.UserID)
 	p.record(ctx, ix.GuildID, core.ActorSystem, "recaps.posted", "", fmt.Sprintf(
 		"channel=%s window=%q tier=%q read=%d kept=%d sent=%d highlights=%d cost=%q asked_by=%s message=%q",
 		core.MentionChannel(ix.ChannelID), windowName(o.plan.window), o.plan.tier.name, o.read, o.plan.kept, o.sent,

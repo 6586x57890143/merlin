@@ -161,11 +161,11 @@ func TestARunFoldsIntoOneLine(t *testing.T) {
 	a := msgAt("1", general, "1", "first part of a thought", 10)
 	b := msgAt("2", general, "1", "and the second part", 9)
 	c := msgAt("3", general, "2", "a reply from someone else", 8)
-	lines := pick([]message{a, b, c}, 1000)
+	lines := pick([]message{a, b, c}, 1000, func(s string) int { return len(s) })
 	if len(lines) != 2 || lines[0].text != "first part of a thought / and the second part" || lines[0].count != 2 {
 		t.Fatalf("%+v", lines)
 	}
-	if got := pick([]message{a, b, c}, 10); len(got) != 0 {
+	if got := pick([]message{a, b, c}, 10, func(s string) int { return len(s) }); len(got) != 0 {
 		t.Fatalf("no room still picked %d", len(got))
 	}
 }

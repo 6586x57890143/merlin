@@ -21,9 +21,10 @@ const (
 	formFocus = "recaps:form:focus"
 	// focusMax is the admins' steer, short because it rides on every call.
 	focusMax = 300
-	// precheckFor is how long telling whether a recap can land here may take
-	// before the router's two seconds run out.
-	precheckFor = 1200 * time.Millisecond
+	// preDefer is how long the whole answer may take before DeferPublic: the
+	// router defers privately at two seconds, and a recap meant for everyone
+	// would then be the asker's alone.
+	preDefer = 1500 * time.Millisecond
 	// maxDaily is the most paid recaps a guild gets a day.
 	maxDaily = 24
 )
@@ -71,6 +72,7 @@ func (p *Plugin) registerCommands() {
 
 // handleShow posts a recap, or shows the last one where it is still fresh.
 func (p *Plugin) handleShow(ctx context.Context, ix *core.Ix) {
+	start := p.now()
 	cfg, err := p.store.Config(ctx, ix.GuildID)
 	if err != nil {
 		ix.RespondErr("could not read the settings", err)
@@ -92,25 +94,33 @@ func (p *Plugin) handleShow(ctx context.Context, ix *core.Ix) {
 			fmt.Sprintf("\n\n[the last recap](%s), <t:%d:R>", core.MessageLink(ix.GuildID, last.ChannelID, last.MessageID), last.CreatedAt.Unix()))
 		return
 	}
-	// Refused privately where no recap could land, if that can be told in
-	// time to still answer in public; read() checks again either way.
-	quick, cancel := context.WithTimeout(ctx, precheckFor)
-	_, err = p.where(quick, ix.GuildID, ix.ChannelID)
-	cancel()
-	if errors.Is(err, errNotHere) {
-		ix.RespondWarn("no recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapNotHere, nil))
-		return
-	}
 	fresh := time.Duration(cfg.FreshMinutes) * time.Minute
 	if p.limited(ctx, ix, fresh) {
 		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapLimit, nil))
 		return
 	}
-	if !p.claim(ix.GuildID) {
-		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapWriting, nil))
+	// No paging through the day for a call that can't be paid for.
+	if spent, limit, ok := p.engine.Budget(ctx, ix.GuildID); !ok || spent >= limit*reserve {
+		ix.RespondWarn("no recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapUnavailable, nil))
 		return
 	}
-	p.asked(ix.GuildID, ix.UserID)
+	if key := p.claim(ix.GuildID); key != "" {
+		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, key, nil))
+		return
+	}
+	// Refused privately where no recap could land, if that can be told
+	// with time left to answer in public before the router defers privately
+	// (preDefer); read() checks again either way.
+	if left := preDefer - p.now().Sub(start); left > 0 {
+		quick, cancel := context.WithTimeout(ctx, left)
+		_, err = p.where(quick, ix.GuildID, ix.ChannelID)
+		cancel()
+		if errors.Is(err, errNotHere) {
+			p.release(ix.GuildID)
+			ix.RespondWarn("no recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapNotHere, nil))
+			return
+		}
+	}
 	if err := ix.DeferPublic(); err != nil {
 		p.release(ix.GuildID)
 		p.log.Error("recaps: defer", "err", err)

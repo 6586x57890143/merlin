@@ -130,17 +130,20 @@ func (p *Plugin) Shutdown(ctx context.Context) error {
 	}
 }
 
-// claim reports whether a recap may be written for guildID now, and if so
-// holds the guild, and Shutdown, until release.
-func (p *Plugin) claim(guildID string) bool {
+// claim holds guildID, and Shutdown, until release, and answers "" if a
+// recap may be written now, or what to say if not.
+func (p *Plugin) claim(guildID string) voice.Key {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closing || p.writing[guildID] {
-		return false
+	switch {
+	case p.closing:
+		return voice.KeyRecapFailed
+	case p.writing[guildID]:
+		return voice.KeyRecapWriting
 	}
 	p.writing[guildID] = true
 	p.wg.Add(1)
-	return true
+	return ""
 }
 
 func (p *Plugin) release(guildID string) {

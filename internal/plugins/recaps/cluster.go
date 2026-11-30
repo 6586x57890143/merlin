@@ -173,7 +173,9 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 		share := min(room, max(500, int(float64(p.tier.chars)*c.weight/math.Max(total, 1))))
 		head := fmt.Sprintf("\n## #%s, %s to %s utc, %d people, %d messages\n",
 			clean(names[c.channelID], 40), c.start.UTC().Format("15:04"), c.end.UTC().Format("15:04"), len(c.people), len(c.messages))
-		lines := pick(c.messages, share-len(head))
+		lines := pick(c.messages, share-len(head), func(t string) int {
+			return len(unmention(t, names, func(string) string { return "u000" }))
+		})
 		if len(lines) == 0 {
 			continue
 		}
@@ -218,9 +220,10 @@ type line struct {
 	reactions, attachments, count int
 }
 
-// pick is the lines of one conversation that fit in room characters: the
-// highest scored first, then put back in order.
-func pick(ms []message, room int) []line {
+// pick is the lines of one conversation that fit in room characters, as
+// size measures them once sent: the highest scored first, then put back in
+// order.
+func pick(ms []message, room int, size func(string) int) []line {
 	var runs []line
 	for _, m := range ms {
 		t := clean(m.text, lineMax)
@@ -243,7 +246,7 @@ func pick(ms []message, room int) []line {
 	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(runs[b].first.score, runs[a].first.score) })
 	keep := make([]bool, len(runs))
 	for _, i := range order {
-		cost := len(runs[i].text) + lineOverhead
+		cost := size(runs[i].text) + lineOverhead
 		if cost > room {
 			continue
 		}

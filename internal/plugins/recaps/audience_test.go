@@ -9,6 +9,8 @@ import (
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/snowflake/v2"
+
+	"github.com/6586x57890143/merlin/internal/voice"
 )
 
 const (
@@ -217,7 +219,7 @@ func TestNoRecapStartsDuringShutdown(t *testing.T) {
 	if err := r.p.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if r.p.claim(guild) {
+	if r.p.claim(guild) != voice.KeyRecapFailed {
 		t.Fatal("claimed during shutdown")
 	}
 }

@@ -176,16 +176,16 @@ func (p *Plugin) channels(ctx context.Context, guildID, dest string, cfg Config,
 			readable[ch.ID()] = true
 		}
 	}
-	// Threads archived since the window opened, of channels active in it: a
-	// new thread or forum post is a message in its parent. On their own
-	// budget, so a server of many channels still leaves time to read.
+	// Threads archived since the window opened, of every channel that can
+	// have them: a thread can be busy under a parent quiet for days. On their
+	// own budget, busiest channels first, so a server of many channels still
+	// leaves time to read, and says partly read if it ran out.
 	actx, cancel := context.WithTimeout(ctx, archivedBudget)
 	defer cancel()
-	for _, ch := range chans {
-		_, isForum := ch.(discord.GuildForumChannel)
-		_, isMedia := ch.(discord.GuildMediaChannel)
-		// disgo keeps no last post for a forum, so every forum is asked.
-		if !readable[ch.ID()] || (!isForum && !isMedia && !since(ch, from)) {
+	busiest := slices.Clone(chans)
+	slices.SortStableFunc(busiest, func(x, y discord.GuildChannel) int { return cmp.Compare(lastID(y), lastID(x)) })
+	for _, ch := range busiest {
+		if !readable[ch.ID()] {
 			continue
 		}
 		if actx.Err() != nil {
@@ -197,7 +197,7 @@ func (p *Plugin) channels(ctx context.Context, guildID, dest string, cfg Config,
 			continue
 		case <-p.tick:
 		}
-		got, err := p.history.GetPublicArchivedThreads(ch.ID(), time.Time{}, archivedPage)
+		got, err := p.history.GetPublicArchivedThreads(ch.ID(), time.Time{}, archivedPage, rest.WithCtx(actx))
 		if err != nil {
 			partial = true
 			continue
@@ -308,6 +308,11 @@ func (p *Plugin) readChannel(ctx context.Context, channelID snowflake.ID, from t
 			break
 		}
 		page, err := p.page(ctx, channelID, before)
+		if core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeMissingAccess)) {
+			// A channel merlin itself may not read is not a failed read:
+			// what the recap covers is what she can see.
+			return out, seen, true, nil
+		}
 		if err != nil {
 			return out, seen, false, err
 		}
@@ -338,7 +343,7 @@ func (p *Plugin) page(ctx context.Context, channelID, before snowflake.ID) ([]di
 			return nil, ctx.Err()
 		case <-p.tick:
 		}
-		msgs, err := p.history.GetMessages(channelID, 0, before, 0, pageSize)
+		msgs, err := p.history.GetMessages(channelID, 0, before, 0, pageSize, rest.WithCtx(ctx))
 		if err == nil {
 			// Discord pages newest first; held to it so a cursor is never wrong.
 			slices.SortFunc(msgs, func(a, b discord.Message) int { return cmp.Compare(b.ID, a.ID) })

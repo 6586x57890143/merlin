@@ -516,7 +516,7 @@ func TestOffAndUnreadable(t *testing.T) {
 func TestOneRecapAtATime(t *testing.T) {
 	r := newRig(t)
 	publicGuild(r)
-	if !r.p.claim(guild) || r.p.claim(guild) {
+	if r.p.claim(guild) != "" || r.p.claim(guild) == "" {
 		t.Fatal("a second claim was allowed")
 	}
 	ix, w := paneltest.IxCommand(t, member, "recap", nil)
@@ -525,7 +525,7 @@ func TestOneRecapAtATime(t *testing.T) {
 		t.Fatal(w.All())
 	}
 	r.p.release(guild)
-	if !r.p.claim(guild) {
+	if r.p.claim(guild) != "" {
 		t.Fatal("release did not release")
 	}
 }
