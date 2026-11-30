@@ -34,3 +34,77 @@ recap.fresh:
   - "not much has changed since the last one. it's right here"
   # blunt
   - "already done. here"
+
+# The rest are said privately to whoever asked, or in the channel where a
+# recap was asked for and couldn't be written. Plain facts with her manner:
+# nobody here did anything wrong.
+
+recap.off:
+  - "recaps are off in this server. an admin can turn them on at /recap settings"
+  - "i don't do recaps here yet. an admin can switch them on at /recap settings"
+  - "recaps aren't switched on here. that's /recap settings, for an admin"
+  - "no recaps in this server for now. an admin can change that at /recap settings"
+  - "recaps are switched off here. ask an admin about /recap settings"
+  - "this server hasn't turned recaps on. an admin can, at /recap settings"
+  - "recaps are off. /recap settings is where an admin turns them on"
+  - "not here, recaps are off. an admin can flip that at /recap settings"
+
+recap.writing:
+  - "i'm already writing one. it'll be up in a minute"
+  - "one's on its way, give me a minute"
+  - "already on it. the recap will be up shortly"
+  - "i'm reading the day right now. hang on a minute"
+  - "a recap is being written as we speak. a minute or so"
+  - "someone just asked. it'll be up in a minute"
+  - "busy writing that one already. back in a minute"
+  - "in progress. a minute, tops"
+
+recap.not_here:
+  - "i only post recaps where every member can read them. try a channel everyone can see"
+  - "this channel isn't one everyone can read, so no recap here. try a public one"
+  - "recaps go in channels every member can see. this isn't one of them"
+  - "i can't post a recap here: not everyone can read this channel"
+  - "not here. ask in a channel the whole server can read"
+  - "a recap has to land where every member can see it. try somewhere more public"
+  - "this room is too private for a recap. try a channel everyone reads"
+  - "pick a channel every member can read and ask me there"
+
+recap.unavailable:
+  - "there's no ai budget left for a recap today, or no key on /aimod settings"
+  - "i can't afford a recap right now: the day's ai budget is spent, or there's no key"
+  - "no recap for now. the ai budget is used up for today, or no key is set"
+  - "the ai budget for today is gone, or /aimod settings has no key. try tomorrow"
+  - "out of ai budget for the day, or missing a key. no recap until then"
+  - "i'd need ai budget for that, and there's none left today or no key is set"
+  - "recaps run on the ai budget, and it's spent for today or has no key"
+  - "can't write one: no ai budget left today, or no key on /aimod settings"
+
+recap.failed:
+  - "i couldn't write one just now. try again in a while"
+  - "that recap didn't come together. give it a few minutes and ask again"
+  - "something went wrong writing it. try again a bit later"
+  - "no luck this time. ask me again in a while"
+  - "the recap fell through. try again shortly"
+  - "i couldn't finish that one. another go in a few minutes should work"
+  - "it didn't work out this time. try again later"
+  - "that one failed on my end. ask again in a little while"
+
+recap.opted_out:
+  - "done. i'll leave your messages out of recaps from now on"
+  - "you're out. your messages won't go into recaps"
+  - "got it, i won't read your messages for recaps"
+  - "your messages are left out of recaps from now on"
+  - "noted. recaps won't include anything you write"
+  - "you're off the record for recaps"
+  - "done, nothing you write goes into a recap now"
+  - "okay, i'll skip your messages when i write recaps"
+
+recap.opted_in:
+  - "you're back in. your messages can go into recaps again"
+  - "done. recaps can include your messages again"
+  - "welcome back, your messages count for recaps again"
+  - "got it, i'll read your messages for recaps again"
+  - "you're in again. recaps may mention what you write"
+  - "back on the record for recaps"
+  - "done, your messages are part of recaps again"
+  - "okay, recaps can include you again"

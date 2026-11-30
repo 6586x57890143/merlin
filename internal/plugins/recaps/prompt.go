@@ -157,7 +157,7 @@ func parse(text string, pk packed, limit int) (recap, error) {
 // before mentions are put in, so none is ever cut in half.
 func tidy(s string, pk packed, n int) string {
 	s = mdLink.ReplaceAllString(s, "$1")
-	s = linkRe.ReplaceAllString(tokenRe.ReplaceAllString(s, ""), "")
+	s = strings.Map(noEmoji, linkRe.ReplaceAllString(tokenRe.ReplaceAllString(s, ""), ""))
 	s = refsRe.ReplaceAllString(s, "")
 	s = strings.TrimSpace(spaceRe.ReplaceAllString(punctuation.Replace(s), " "))
 	if r := []rune(s); len(r) > n {
@@ -208,4 +208,15 @@ func (p *Plugin) publishable(ctx context.Context, guildID string, r recap) (reca
 	}
 	r.highlights = kept
 	return r, nil
+}
+
+// noEmoji drops emoji and what joins or varies them: the pictographic
+// blocks, dingbats and symbols, and their selectors.
+func noEmoji(r rune) rune {
+	switch {
+	case r >= 0x1F000 && r <= 0x1FAFF, r >= 0x2600 && r <= 0x27BF, r >= 0x2B00 && r <= 0x2BFF,
+		r == 0x200D, r >= 0xFE00 && r <= 0xFE0F, r >= 0xE0020 && r <= 0xE007F:
+		return -1
+	}
+	return r
 }

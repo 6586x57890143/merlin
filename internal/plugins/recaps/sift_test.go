@@ -407,3 +407,42 @@ func TestALongRecapKeepsWholeHighlights(t *testing.T) {
 		t.Fatal(e.Footer.Text)
 	}
 }
+
+// Mentions go to the model as aliases, never IDs; channels by name.
+func TestPackSendsNoIDs(t *testing.T) {
+	a := msgAt("1", general, "1", "<@2002> your build is up in <#300> <@&5> <:pog:123>", 10)
+	a.mentions = map[string]string{"2002": "builder"}
+	b := msgAt("2", general, "3", "<@9999> and <@!2002> thanks a lot for that", 9)
+	c := msgAt("3", general, "4", "it works on my machine now, thanks everyone", 8)
+	for _, m := range []*message{&a, &b, &c} {
+		m.words, m.score = 8, 1
+	}
+	p := planFor([]message{a, b, c}, longWindow)
+	pk := pack(p, map[string]string{general: "general"})
+	if strings.ContainsAny(pk.text, "<>") || strings.Contains(pk.text, "2002") || strings.Contains(pk.text, "9999") {
+		t.Fatalf("IDs reached the model:\n%s", pk.text)
+	}
+	if !strings.Contains(pk.text, "u2 builder") || !strings.Contains(pk.text, "#general @role :pog:") || !strings.Contains(pk.text, "someone and u2") {
+		t.Fatalf("%s", pk.text)
+	}
+}
+
+func TestTidyDropsEmoji(t *testing.T) {
+	if got := tidy("patch day \U0001F525\U0001F525 ❤️ done", packedFor(), 100); got != "patch day done" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// A repeat somebody answered, or a second wordless post, is no repeat.
+func TestRepeatsTheRoomTookUpStay(t *testing.T) {
+	a := msgAt("1", general, "1", "", 10)
+	a.attachments = 1
+	b := msgAt("2", general, "1", "", 9)
+	b.attachments = 1
+	c := msgAt("3", general, "2", "where is that from, it looks great", 8)
+	c.replyTo = "2"
+	got := sift([]message{a, b, c}, nil)
+	if len(got) != 2 || got[0].id != "2" {
+		t.Fatalf("%+v", got)
+	}
+}

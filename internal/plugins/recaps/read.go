@@ -53,6 +53,8 @@ type message struct {
 	text                            string
 	reactions, attachments          int
 	replyTo                         string
+	// mentions are the people it mentions, by ID, with their names.
+	mentions map[string]string
 	// replies is how many messages in the read answer this one.
 	replies int
 	words   int
@@ -111,8 +113,9 @@ func (p *Plugin) channels(ctx context.Context, guildID, dest string, cfg Config,
 	// sees its parent, or fewer.
 	target := byID[core.ID(dest)]
 	if target == nil {
-		for _, th := range threads {
-			if th.ID() == core.ID(dest) && th.ParentID() != nil {
+		// A thread, archived or not in the list: asked for itself.
+		if ch, err := p.history.GetChannel(core.ID(dest)); err == nil {
+			if th, ok := ch.(discord.GuildThread); ok && th.ParentID() != nil {
 				target = byID[*th.ParentID()]
 			}
 		}
@@ -214,6 +217,8 @@ func (p *Plugin) read(ctx context.Context, guildID, dest string, cfg Config, fro
 		return reading{}, err
 	}
 	r := reading{names: names, partial: partial}
+	// cut is set by the feeder alone, and read once the workers are done.
+	cut := false
 	var mu sync.Mutex
 	work := make(chan discord.GuildChannel)
 	var wg sync.WaitGroup
@@ -238,7 +243,7 @@ feed:
 		enough := len(r.messages) >= 2*maxMessages
 		mu.Unlock()
 		if enough {
-			r.partial = true
+			cut = true
 			break
 		}
 		select {
@@ -249,9 +254,7 @@ feed:
 	}
 	close(work)
 	wg.Wait()
-	if ctx.Err() != nil {
-		r.partial = true
-	}
+	r.partial = r.partial || cut || ctx.Err() != nil
 	if len(r.messages) > maxMessages {
 		slices.SortFunc(r.messages, func(x, y message) int { return y.at.Compare(x.at) })
 		r.messages, r.partial = r.messages[:maxMessages], true
@@ -336,6 +339,12 @@ func toMessage(m discord.Message) message {
 	}
 	for _, r := range m.Reactions {
 		out.reactions += r.Count
+	}
+	for _, u := range m.Mentions {
+		if out.mentions == nil {
+			out.mentions = map[string]string{}
+		}
+		out.mentions[u.ID.String()] = u.EffectiveName()
 	}
 	if m.MessageReference != nil && m.MessageReference.MessageID != nil && m.Type == discord.MessageTypeReply {
 		out.replyTo = m.MessageReference.MessageID.String()

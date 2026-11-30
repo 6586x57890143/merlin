@@ -38,6 +38,7 @@ type History interface {
 	GetActiveGuildThreads(guildID snowflake.ID, opts ...rest.RequestOpt) (*discord.GuildActiveThreads, error)
 	GetPublicArchivedThreads(channelID snowflake.ID, before time.Time, limit int, opts ...rest.RequestOpt) (*discord.GetThreads, error)
 	GetRoles(guildID snowflake.ID, opts ...rest.RequestOpt) ([]discord.Role, error)
+	GetChannel(channelID snowflake.ID, opts ...rest.RequestOpt) (discord.Channel, error)
 	GetMessages(channelID, around, before, after snowflake.ID, limit int, opts ...rest.RequestOpt) ([]discord.Message, error)
 }
 

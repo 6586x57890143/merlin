@@ -3,7 +3,9 @@ package recaps
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -23,6 +25,9 @@ const (
 	lineMax = 280
 	// joinWithin folds one author's run of messages into one line.
 	joinWithin = 3 * time.Minute
+	// lineOverhead is what a line carries besides its words: "m123 u45: ",
+	// " [+12]", " [img]", " (to m99)".
+	lineOverhead = 40
 )
 
 // tier is how much a recap says, from how much happened.
@@ -146,13 +151,13 @@ type packed struct {
 func pack(p plan, names map[string]string) packed {
 	out := packed{users: map[string]string{}, refs: map[string]message{}}
 	alias := map[string]string{} // user ID -> alias
-	user := func(m message) string {
-		if a, ok := alias[m.authorID]; ok {
+	user := func(id, name string) string {
+		if a, ok := alias[id]; ok {
 			return a
 		}
 		a := fmt.Sprintf("u%d", len(alias)+1)
-		alias[m.authorID], out.users[a] = a, m.authorID
-		out.legend = append(out.legend, a+" "+clean(m.author, 32))
+		alias[id], out.users[a] = a, id
+		out.legend = append(out.legend, a+" "+clean(name, 32))
 		return a
 	}
 	var total float64
@@ -175,10 +180,19 @@ func pack(p plan, names map[string]string) packed {
 		body.WriteString(head)
 		room -= len(head)
 		ref := map[string]string{} // message ID -> alias
+		mentioned := map[string]string{}
+		for _, m := range c.messages {
+			maps.Copy(mentioned, m.mentions)
+		}
 		for _, l := range lines {
 			a := fmt.Sprintf("m%d", len(out.refs)+1)
 			out.refs[a], ref[l.first.id] = l.first, a
-			s := a + " " + user(l.first) + ": " + l.text
+			s := a + " " + user(l.first.authorID, l.first.author) + ": " + unmention(l.text, names, func(id string) string {
+				if name, ok := mentioned[id]; ok {
+					return user(id, name)
+				}
+				return "someone"
+			})
 			if l.reactions > 0 {
 				s += fmt.Sprintf(" [+%d]", l.reactions)
 			}
@@ -229,7 +243,7 @@ func pick(ms []message, room int) []line {
 	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(runs[b].first.score, runs[a].first.score) })
 	keep := make([]bool, len(runs))
 	for _, i := range order {
-		cost := len(runs[i].text) + 16
+		cost := len(runs[i].text) + lineOverhead
 		if cost > room {
 			continue
 		}
@@ -253,4 +267,26 @@ func clean(s string, n int) string {
 		return string(r[:n-3]) + "..."
 	}
 	return s
+}
+
+var (
+	userMention    = regexp.MustCompile(`<@!?(\d+)>`)
+	roleMention    = regexp.MustCompile(`<@&\d+>`)
+	channelMention = regexp.MustCompile(`<#(\d+)>`)
+	customEmoji    = regexp.MustCompile(`<a?:(\w+):\d+>`)
+)
+
+// unmention is text with no IDs in it: people as their aliases, channels by
+// name, roles and custom emoji by what they are.
+func unmention(text string, names map[string]string, person func(id string) string) string {
+	text = userMention.ReplaceAllStringFunc(text, func(t string) string {
+		return person(userMention.FindStringSubmatch(t)[1])
+	})
+	text = channelMention.ReplaceAllStringFunc(text, func(t string) string {
+		if n := names[channelMention.FindStringSubmatch(t)[1]]; n != "" {
+			return "#" + clean(n, 40)
+		}
+		return "#channel"
+	})
+	return customEmoji.ReplaceAllString(roleMention.ReplaceAllString(text, "@role"), ":$1:")
 }

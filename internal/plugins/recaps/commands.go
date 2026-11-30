@@ -71,7 +71,7 @@ func (p *Plugin) handleShow(ctx context.Context, ix *core.Ix) {
 		return
 	}
 	if !cfg.Enabled {
-		ix.RespondWarn("recaps are off here", "an admin can turn them on at `/recap settings`.")
+		ix.RespondWarn("recaps are off here", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapOff, nil))
 		return
 	}
 	if !p.scanning {
@@ -87,7 +87,7 @@ func (p *Plugin) handleShow(ctx context.Context, ix *core.Ix) {
 		return
 	}
 	if !p.claim(ix.GuildID) {
-		ix.RespondInfo("recap", "i'm writing one right now. it'll be up in a minute.")
+		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapWriting, nil))
 		return
 	}
 	if err := ix.DeferPublic(); err != nil {
@@ -107,10 +107,10 @@ func (p *Plugin) handleOptOut(ctx context.Context, ix *core.Ix) {
 	}
 	p.record(ctx, ix.GuildID, ix.UserID, "recaps.optout_changed", "", fmt.Sprintf("user=%s read=%s", core.MentionUser(ix.UserID), onOff(!on)))
 	if on {
-		ix.RespondOK("left out", "i'll leave your messages out of recaps from now on.")
+		ix.RespondOK("left out", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapOptedOut, nil))
 		return
 	}
-	ix.RespondOK("back in", "your messages can be in recaps again.")
+	ix.RespondOK("back in", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapOptedIn, nil))
 }
 
 func (p *Plugin) handleSettings(ctx context.Context, ix *core.Ix) {

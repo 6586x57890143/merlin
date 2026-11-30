@@ -180,6 +180,14 @@ func (h *fakeHistory) GetPublicArchivedThreads(channelID snowflake.ID, _ time.Ti
 	}
 	return &discord.GetThreads{Threads: out}, nil
 }
+func (h *fakeHistory) GetChannel(id snowflake.ID, _ ...rest.RequestOpt) (discord.Channel, error) {
+	for _, th := range append(slices.Clone(h.threads), h.archived...) {
+		if th.ID() == id {
+			return th, nil
+		}
+	}
+	return nil, errors.New("unknown channel")
+}
 func (h *fakeHistory) GetRoles(snowflake.ID, ...rest.RequestOpt) ([]discord.Role, error) {
 	return h.roles, h.rolesErr
 }
@@ -475,7 +483,7 @@ func TestUnreadableRolesReadNothing(t *testing.T) {
 	r.history.rolesErr = errors.New("missing access")
 	r.talk(conversation(general, 30, "season")...)
 	w := r.show(t, member)
-	if r.engine.asked() != 0 || r.history.read(general) || !strings.Contains(w.All(), "what's public") {
+	if r.engine.asked() != 0 || r.history.read(general) || !strings.Contains(w.All(), "couldn't write one") {
 		t.Fatalf("asked %d read %v: %s", r.engine.asked(), r.history.asked, w.All())
 	}
 }
@@ -506,7 +514,7 @@ func TestOneRecapAtATime(t *testing.T) {
 	}
 	ix, w := paneltest.IxCommand(t, member, "recap", nil)
 	r.p.handleShow(context.Background(), ix)
-	if !strings.Contains(w.All(), "writing one right now") {
+	if !strings.Contains(w.All(), "already writing one") {
 		t.Fatal(w.All())
 	}
 	r.p.release(guild)

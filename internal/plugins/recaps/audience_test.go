@@ -89,7 +89,7 @@ func TestOrdinaryIsAMemberWithOrWithoutTheRole(t *testing.T) {
 	if roleAccess(false).member != 0 {
 		t.Error("a member role the guild doesn't have was kept")
 	}
-	if a.can(nil, who{}) {
+	if a.has(nil, who{}, readPerms) {
 		t.Error("an unknown channel is readable")
 	}
 }
@@ -219,5 +219,39 @@ func TestNoRecapStartsDuringShutdown(t *testing.T) {
 	}
 	if r.p.claim(guild) {
 		t.Fatal("claimed during shutdown")
+	}
+}
+
+// A role that lets people in at guild level, named in no overwrite, still
+// counts as a reader; and seeing the recap needs no history.
+func TestReadersNoOverwriteNames(t *testing.T) {
+	g := snowflake.MustParse(guild)
+	a := newAccess(g, snowflake.MustParse(memberRole), []discord.Role{
+		{ID: g}, {ID: snowflake.MustParse(memberRole), Permissions: view}, {ID: 88, Permissions: view}, {ID: 89, Permissions: view},
+	})
+	if len(a.granters) != 1 {
+		t.Fatalf("roles granting the same are not one kind: %v", a.granters)
+	}
+	dest := channel(general, discord.ChannelTypeGuildText, "", now)
+	members := channel(gated, discord.ChannelTypeGuildText, "", now, allow(memberRole, view), deny(guild, discord.PermissionViewChannel))
+	if a.within(dest, members) {
+		t.Error("guests let in by a guild role read a members-only channel's recap")
+	}
+	b := roleAccess(true)
+	noHistory := channel(general, discord.ChannelTypeGuildText, "", now, deny("91", discord.PermissionReadMessageHistory))
+	shut := channel(gated, discord.ChannelTypeGuildText, "", now, deny("91", discord.PermissionViewChannel))
+	if b.within(noHistory, shut) {
+		t.Error("members without history in the posting channel still see the recap, and were not counted")
+	}
+}
+
+// Asked from a thread that isn't in the active list, the thread is found.
+func TestAskedFromAnArchivedThread(t *testing.T) {
+	r := newRig(t)
+	publicGuild(r)
+	th := channel("405", discord.ChannelTypeGuildPublicThread, general, now.Add(-time.Hour))
+	r.history.archived = []discord.GuildThread{th.(discord.GuildThread)}
+	if _, _, _, err := r.p.channels(context.Background(), guild, "405", Config{}, now.Add(-24*time.Hour)); err != nil {
+		t.Fatal(err)
 	}
 }

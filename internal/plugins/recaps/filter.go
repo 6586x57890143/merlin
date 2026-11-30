@@ -104,7 +104,8 @@ func sift(all []message, optedOut []string) []message {
 		ws := words(text)
 		m.words = len(ws)
 		dup := m.channelID + "\x00" + m.authorID + "\x00" + strings.Join(ws, " ")
-		if seen[dup] && m.reactions == 0 {
+		// What the room took up is no repeat, and wordless posts share a key.
+		if seen[dup] && m.reactions == 0 && m.replies == 0 && len(ws) > 0 {
 			continue
 		}
 		seen[dup] = true

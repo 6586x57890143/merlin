@@ -1,6 +1,8 @@
 package recaps
 
 import (
+	"slices"
+
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/snowflake/v2"
 )
@@ -12,24 +14,41 @@ import (
 //
 // A recap is read by whoever can see the channel it is posted in, so a
 // channel may go into one only if every one of those people can read it
-// too. That can't be checked member by member, so it is checked for the
-// kinds of member the two channels' overwrites tell apart: someone with no
-// role, someone with the member role, either of those holding any one or
-// two of the roles an overwrite names, and anyone an overwrite names by
-// themselves. Unsure is no.
+// too. That can't be checked member by member, so it is checked for every
+// kind of member the guild's roles and the two channels' overwrites tell
+// apart: someone with no role or the member role, holding any one or two of
+// the roles that matter, or named by an overwrite themselves. A role matters
+// if an overwrite on either channel names it, or if it grants viewing or
+// history at guild level; roles that only grant those the same way behave
+// the same, so one of each kind stands for the rest. Unsure is no.
 
-// readPerms is reading a channel's history.
-const readPerms = discord.PermissionViewChannel | discord.PermissionReadMessageHistory
+const (
+	// readPerms is reading a channel's history, which a source needs.
+	readPerms = discord.PermissionViewChannel | discord.PermissionReadMessageHistory
+	// seePerms is seeing a message as it is posted, which is all a reader
+	// of the recap needs.
+	seePerms = discord.PermissionViewChannel
+	// granting is what makes a role matter without any overwrite.
+	granting = readPerms | discord.PermissionAdministrator
+)
 
 type access struct {
 	everyone, member snowflake.ID
 	perms            map[snowflake.ID]discord.Permissions
+	// granters are one role of each kind that grants granting bits at
+	// guild level, other than @everyone and the member role.
+	granters []snowflake.ID
 }
 
 func newAccess(guildID, member snowflake.ID, roles []discord.Role) access {
 	a := access{everyone: guildID, member: member, perms: make(map[snowflake.ID]discord.Permissions, len(roles))}
+	kinds := map[discord.Permissions]bool{}
 	for _, r := range roles {
 		a.perms[r.ID] = r.Permissions
+		if k := r.Permissions & granting; k != 0 && r.ID != guildID && r.ID != member && !kinds[k] {
+			kinds[k] = true
+			a.granters = append(a.granters, r.ID)
+		}
 	}
 	if _, ok := a.perms[member]; !ok {
 		a.member = 0
@@ -44,7 +63,8 @@ type who struct {
 	user  snowflake.ID
 }
 
-func (a access) can(ch discord.GuildChannel, w who) bool {
+// has is whether w holds every bit of need in ch.
+func (a access) has(ch discord.GuildChannel, w who, need discord.Permissions) bool {
 	if ch == nil {
 		return false
 	}
@@ -71,7 +91,7 @@ func (a access) can(ch discord.GuildChannel, w who) bool {
 			perms = perms&^ow.Deny | ow.Allow
 		}
 	}
-	return perms&readPerms == readPerms
+	return perms&need == need
 }
 
 // bases are an ordinary member without and with the member role.
@@ -87,39 +107,42 @@ func (a access) bases() []who {
 // can read ch.
 func (a access) ordinary(ch discord.GuildChannel) bool {
 	for _, w := range a.bases() {
-		if a.can(ch, w) {
+		if a.has(ch, w, readPerms) {
 			return true
 		}
 	}
 	return false
 }
 
-// within is whether everyone who can read dest can read src.
+// within is whether everyone who can see dest can read src.
 //
-// ponytail: members holding three or more of the named roles at once are not
-// tried; the pairs cover an allow on one and a deny on the other, which is
-// the shape that leaks. Trying every subset is the upgrade.
+// ponytail: members holding three or more of the roles that matter at once
+// are not tried; pairs cover an allow from one and a deny from another,
+// which is the shape that leaks. Trying every subset is the upgrade.
 func (a access) within(dest, src discord.GuildChannel) bool {
-	var roles, users []snowflake.ID
+	if dest == nil || src == nil {
+		return false
+	}
+	roles := slices.Clone(a.granters)
+	var users []snowflake.ID
 	for _, ch := range []discord.GuildChannel{dest, src} {
-		if ch == nil {
-			return false
-		}
 		for _, ow := range ch.PermissionOverwrites() {
 			switch o := ow.(type) {
 			case discord.RolePermissionOverwrite:
-				if o.RoleID != a.everyone && o.RoleID != a.member {
-					roles = appendNew(roles, o.RoleID)
+				if o.RoleID != a.everyone && o.RoleID != a.member && !slices.Contains(roles, o.RoleID) {
+					roles = append(roles, o.RoleID)
 				}
 			case discord.MemberPermissionOverwrite:
-				users = appendNew(users, o.UserID)
+				if !slices.Contains(users, o.UserID) {
+					users = append(users, o.UserID)
+				}
 			}
 		}
 	}
-	try := func(w who) bool { return !a.can(dest, w) || a.can(src, w) }
+	try := func(w who) bool { return !a.has(dest, w, seePerms) || a.has(src, w, readPerms) }
 	for _, b := range a.bases() {
 		with := func(extra ...snowflake.ID) who {
-			return who{roles: append(append([]snowflake.ID(nil), b.roles...), extra...)}
+			return who{roles: append(slices.Clone(b.roles), extra...)}
 		}
 		if !try(b) {
 			return false
@@ -143,13 +166,4 @@ func (a access) within(dest, src discord.GuildChannel) bool {
 		}
 	}
 	return true
-}
-
-func appendNew(ids []snowflake.ID, id snowflake.ID) []snowflake.ID {
-	for _, x := range ids {
-		if x == id {
-			return ids
-		}
-	}
-	return append(ids, id)
 }

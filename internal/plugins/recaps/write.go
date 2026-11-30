@@ -106,20 +106,20 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 func (p *Plugin) failed(ix *core.Ix, o outcome, err error) {
 	log := p.log.With("guild", ix.GuildID, "cost", o.cost)
 	var u interface{ Unavailable() bool }
-	msg := "i couldn't write one just now. try again in a while."
+	key := voice.KeyRecapFailed
 	switch {
 	case errors.As(err, &u) && u.Unavailable():
 		log.Info("recaps: no model", "err", err)
-		msg = "there's no ai budget left for one today, or no key on `/aimod settings`."
+		key = voice.KeyRecapUnavailable
 	case errors.Is(err, errNotHere):
 		log.Info("recaps: not here", "channel", ix.ChannelID)
-		msg = "i only post recaps where every member can read them. try a channel everyone can see."
+		key = voice.KeyRecapNotHere
 	case errors.Is(err, errNoAccess):
 		log.Info("recaps: unreadable guild", "err", err)
-		msg = "i can't read this server's channel list and roles, so i can't tell what's public."
 	default:
 		log.Error("recaps: not written", "err", err)
 	}
+	msg := p.speaker.Line(context.Background(), ix.GuildID, key, nil)
 	if o.cost > 0 {
 		msg += fmt.Sprintf("\n-# the attempt cost %s", dollars(o.cost))
 	}
