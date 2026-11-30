@@ -231,8 +231,8 @@ func TestReadersNoOverwriteNames(t *testing.T) {
 	a := newAccess(g, snowflake.MustParse(memberRole), []discord.Role{
 		{ID: g}, {ID: snowflake.MustParse(memberRole), Permissions: view}, {ID: 88, Permissions: view}, {ID: 89, Permissions: view},
 	})
-	if len(a.granters) != 1 {
-		t.Fatalf("roles granting the same are not one kind: %v", a.granters)
+	if len(a.kinds) != 1 || len(a.kinds[view]) != 2 {
+		t.Fatalf("roles granting the same are not one kind: %v", a.kinds)
 	}
 	dest := channel(general, discord.ChannelTypeGuildText, "", now)
 	members := channel(gated, discord.ChannelTypeGuildText, "", now, allow(memberRole, view), deny(guild, discord.PermissionViewChannel))

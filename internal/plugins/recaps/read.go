@@ -199,7 +199,8 @@ func (p *Plugin) channels(ctx context.Context, guildID, dest string, cfg Config,
 		}
 		got, err := p.history.GetPublicArchivedThreads(ch.ID(), time.Time{}, archivedPage, rest.WithCtx(actx))
 		if err != nil {
-			partial = true
+			// A channel merlin may not read is skipped, as in readChannel.
+			partial = partial || !core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeMissingAccess))
 			continue
 		}
 		threads = append(threads, got.Threads...)
@@ -223,9 +224,18 @@ func (p *Plugin) channels(ctx context.Context, guildID, dest string, cfg Config,
 	return out, names, partial, nil
 }
 
+// nsfw is whether ch is age-restricted. Forums and media channels carry it
+// as a field, the rest as a method.
 func nsfw(ch discord.GuildChannel) bool {
-	n, ok := ch.(interface{ NSFW() bool })
-	return ok && n.NSFW()
+	switch c := ch.(type) {
+	case discord.GuildForumChannel:
+		return c.NSFW
+	case discord.GuildMediaChannel:
+		return c.NSFW
+	case interface{ NSFW() bool }:
+		return c.NSFW()
+	}
+	return false
 }
 
 func lastID(ch discord.GuildChannel) snowflake.ID {

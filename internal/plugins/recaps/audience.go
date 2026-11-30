@@ -35,19 +35,18 @@ const (
 type access struct {
 	everyone, member snowflake.ID
 	perms            map[snowflake.ID]discord.Permissions
-	// granters are one role of each kind that grants granting bits at
-	// guild level, other than @everyone and the member role.
-	granters []snowflake.ID
+	// kinds are the roles that grant granting bits at guild level, other
+	// than @everyone and the member role, by what they grant.
+	kinds map[discord.Permissions][]snowflake.ID
 }
 
 func newAccess(guildID, member snowflake.ID, roles []discord.Role) access {
-	a := access{everyone: guildID, member: member, perms: make(map[snowflake.ID]discord.Permissions, len(roles))}
-	kinds := map[discord.Permissions]bool{}
+	a := access{everyone: guildID, member: member, perms: make(map[snowflake.ID]discord.Permissions, len(roles)),
+		kinds: map[discord.Permissions][]snowflake.ID{}}
 	for _, r := range roles {
 		a.perms[r.ID] = r.Permissions
-		if k := r.Permissions & granting; k != 0 && r.ID != guildID && r.ID != member && !kinds[k] {
-			kinds[k] = true
-			a.granters = append(a.granters, r.ID)
+		if k := r.Permissions & granting; k != 0 && r.ID != guildID && r.ID != member {
+			a.kinds[k] = append(a.kinds[k], r.ID)
 		}
 	}
 	if _, ok := a.perms[member]; !ok {
@@ -123,8 +122,7 @@ func (a access) within(dest, src discord.GuildChannel) bool {
 	if dest == nil || src == nil {
 		return false
 	}
-	roles := slices.Clone(a.granters)
-	var users []snowflake.ID
+	var roles, users []snowflake.ID
 	for _, ch := range []discord.GuildChannel{dest, src} {
 		for _, ow := range ch.PermissionOverwrites() {
 			switch o := ow.(type) {
@@ -137,6 +135,13 @@ func (a access) within(dest, src discord.GuildChannel) bool {
 					users = append(users, o.UserID)
 				}
 			}
+		}
+	}
+	// Roles named above behave by their overwrites; of the rest, those that
+	// grant alike behave alike, so one of each kind stands in.
+	for _, ids := range a.kinds {
+		if i := slices.IndexFunc(ids, func(id snowflake.ID) bool { return !slices.Contains(roles, id) }); i >= 0 {
+			roles = append(roles, ids[i])
 		}
 	}
 	try := func(w who) bool { return !a.has(dest, w, seePerms) || a.has(src, w, readPerms) }

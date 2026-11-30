@@ -95,13 +95,16 @@ type highlight struct {
 type recap struct {
 	headline   string
 	highlights []highlight
+	// offered is how many highlights the model wrote, before any was dropped.
+	offered int
 }
 
 var (
 	personRe = regexp.MustCompile(`\{(u\d+)\}`)
-	// refsRe is a list of refs in brackets, and bareRe an alias written
-	// without its braces: neither means anything to a reader.
-	refsRe = regexp.MustCompile(`\s*[(\[]\s*[um]\d+(?:\s*[,;/ ]\s*(?:and\s+)?[um]\d+)*\s*[)\]]`)
+	// refsRe is a list of message refs in brackets, which means nothing to
+	// a reader, and bareRe an alias written without its braces. People in
+	// brackets stay, to be named.
+	refsRe = regexp.MustCompile(`\s*[(\[]\s*m\d+(?:\s*[,;/ ]\s*(?:and\s+)?m\d+)*\s*[)\]]`)
 	bareRe = regexp.MustCompile(`\b[um]\d+\b`)
 	// mdLink is a masked link, kept as its words.
 	mdLink   = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
@@ -123,7 +126,7 @@ func parse(text string, pk packed, limit int) (recap, error) {
 	if err := json.Unmarshal([]byte(text), &a); err != nil {
 		return recap{}, fmt.Errorf("recaps: unreadable answer: %w", err)
 	}
-	r := recap{headline: tidy(a.Headline, pk, titleMax*2)}
+	r := recap{headline: tidy(a.Headline, pk, titleMax*2), offered: len(a.Highlights)}
 	if r.headline == "" {
 		return recap{}, errEmpty
 	}

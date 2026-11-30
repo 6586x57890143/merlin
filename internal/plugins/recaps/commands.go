@@ -121,6 +121,13 @@ func (p *Plugin) handleShow(ctx context.Context, ix *core.Ix) {
 			return
 		}
 	}
+	// Too late to answer in public: the router may have deferred privately,
+	// and a recap for everyone must not be the asker's alone.
+	if p.now().Sub(start) >= preDefer {
+		p.release(ix.GuildID)
+		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapFailed, nil))
+		return
+	}
 	if err := ix.DeferPublic(); err != nil {
 		p.release(ix.GuildID)
 		p.log.Error("recaps: defer", "err", err)

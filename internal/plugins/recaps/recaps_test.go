@@ -137,6 +137,9 @@ func (e *fakeEngine) Ask(_ context.Context, _ string, q core.Prompt) (core.Answe
 }
 
 func (e *fakeEngine) Publishable(_ context.Context, _, text string) (string, error) {
+	if strings.Contains(text, "panicword") {
+		panic("a check that broke")
+	}
 	if strings.Contains(text, "badword") {
 		return "", nil
 	}

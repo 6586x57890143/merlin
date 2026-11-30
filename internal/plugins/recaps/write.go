@@ -16,6 +16,9 @@ import (
 // errUnread is a window too little of which could be read to call it quiet.
 var errUnread = errors.New("recaps: too little could be read")
 
+// errUnusable is an answer with nothing in it that could be posted.
+var errUnusable = errors.New("recaps: nothing in the answer could be posted")
+
 // writeTimeout bounds one recap, reading and the call together. The
 // interaction's token lasts fifteen minutes.
 const writeTimeout = 4 * time.Minute
@@ -33,38 +36,45 @@ type outcome struct {
 	cost    float64
 }
 
-// compose reads the window, as far as whoever reads dest may see it, sifts it, and asks for the recap if anything
-// of substance happened. The cost is in the outcome whatever the error.
-func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config) (outcome, error) {
+// compose reads the window, as far as whoever reads dest may see it, sifts
+// it, and asks for the recap if anything of substance happened, into o as
+// it goes: what was paid for is in o however compose ends, a panic included.
+func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, o *outcome) error {
 	now := p.now()
 	rd, err := p.read(ctx, guildID, dest, cfg, now.Add(-longWindow))
 	if err != nil {
-		return outcome{}, err
+		return err
 	}
 	kept := sift(rd.messages, cfg.OptOutUserIDs)
-	o := outcome{plan: choose(kept, now), read: rd.read, partial: rd.partial}
+	o.plan, o.read, o.partial = choose(kept, now), rd.read, rd.partial
 	if o.plan.tier == quiet {
 		// "Nothing happened" is said only of a window read to the end.
 		if rd.partial {
-			return o, errUnread
+			return errUnread
 		}
-		return o, nil
+		return nil
 	}
 	pk := pack(o.plan, rd.names, cfg.OptOutUserIDs)
 	o.sent = pk.sent
 	a, err := p.engine.Ask(ctx, guildID, prompt(o.plan, pk, cfg.Focus))
 	o.cost = a.Cost
 	if err != nil {
-		return o, err
+		return err
 	}
 	r, err := parse(a.Text, pk, o.plan.tier.highlights)
 	if err != nil {
-		return o, err
+		return err
 	}
 	if o.recap, err = p.publishable(ctx, guildID, r); err != nil {
-		return o, err
+		return err
 	}
-	return o, nil
+	// Nothing left to post is a quiet day only if the model said so of a
+	// window read to the end; if it wrote highlights and none survived, or
+	// the read was cut, it is a failed recap.
+	if len(o.recap.highlights) == 0 && (o.recap.offered > 0 || o.partial) {
+		return errUnusable
+	}
+	return nil
 }
 
 // post writes and posts a recap for ix, which has been deferred, on its own
@@ -78,20 +88,24 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
-	o, err := p.compose(ctx, ix.GuildID, ix.ChannelID, cfg)
-	run := Run{
-		GuildID: ix.GuildID, ChannelID: ix.ChannelID, CreatedAt: p.now(), WindowHours: int(o.plan.window.Hours()),
-		Tier: o.plan.tier.name, Read: o.read, Kept: o.plan.kept, Sent: o.sent, Highlights: len(o.recap.highlights), Cost: o.cost,
-	}
-	// What was paid for is booked whether or not anything is posted.
-	ctx = context.WithoutCancel(ctx)
+	var o outcome
+	var posted string
+	// What was paid for is booked whether or not anything is posted, and
+	// registered first so a panic after the call books it too.
+	book := context.WithoutCancel(ctx)
 	defer func() {
+		run := Run{
+			GuildID: ix.GuildID, ChannelID: ix.ChannelID, MessageID: posted, CreatedAt: p.now(), WindowHours: int(o.plan.window.Hours()),
+			Tier: o.plan.tier.name, Read: o.read, Kept: o.plan.kept, Sent: o.sent, Highlights: len(o.recap.highlights), Cost: o.cost,
+		}
 		if run.Cost > 0 || run.MessageID != "" {
-			if err := p.store.AddRun(ctx, run); err != nil {
+			if err := p.store.AddRun(book, run); err != nil {
 				p.log.Error("recaps: book run", "guild", ix.GuildID, "err", err)
 			}
 		}
 	}()
+	err := p.compose(ctx, ix.GuildID, ix.ChannelID, cfg, &o)
+	ctx = book
 	if err != nil {
 		p.failed(ix, o, err)
 		return
@@ -101,7 +115,7 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		p.log.Error("recaps: post", "guild", ix.GuildID, "err", err)
 		return
 	}
-	run.MessageID = id
+	posted = id
 	p.asked(ix.GuildID, ix.UserID)
 	p.record(ctx, ix.GuildID, core.ActorSystem, "recaps.posted", "", fmt.Sprintf(
 		"channel=%s window=%q tier=%q read=%d kept=%d sent=%d highlights=%d cost=%q asked_by=%s message=%q",

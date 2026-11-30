@@ -115,15 +115,15 @@ func (p *Plugin) Shutdown(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
 		p.wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
 		// Only once nothing is reading: a recap still paging would wait on
 		// a stopped ticker until its budget ran out.
 		if p.stop != nil {
 			p.stop()
 		}
+		close(done)
+	}()
+	select {
+	case <-done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
