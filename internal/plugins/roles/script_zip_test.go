@@ -1015,3 +1015,23 @@ func TestForgettingABagKeepsItsRetiredRows(t *testing.T) {
 		t.Fatalf("retired rows in the sweep: %+v", got)
 	}
 }
+
+// TestJailFromTheBagRechecksUnderTheClaim: if a mod's longer jail lands
+// after an automatic jail looked, the automatic one never shortens it.
+func TestJailFromTheBagRechecksUnderTheClaim(t *testing.T) {
+	p, ops, store, _, _, _, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	week := rezipNow.AddDate(0, 0, 7)
+	_ = store.TransferJail(context.Background(), zg, "7000140", "7000990", &week)
+	_ = store.RestampJail(context.Background(), zg, "7000140", "7000101", "raid", rezipNow)
+	hour := rezipNow.Add(time.Hour)
+	if err := p.sentenceFromZip(context.Background(), zg, "7000140", "7000990", &hour, core.ActorSystem, "spam"); !errors.Is(err, errNoLongerZipped) {
+		t.Fatalf("expected a refusal, got %v", err)
+	}
+	if row, _, _ := store.GetJail(context.Background(), zg, "7000140"); !row.ReleaseAt.Equal(week) || row.JailedBy != "7000101" {
+		t.Fatalf("the mod's jail changed: %+v", row)
+	}
+}

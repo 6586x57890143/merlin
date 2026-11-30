@@ -121,19 +121,21 @@ func (p *Plugin) jailMany(ctx context.Context, guildID, jailRoleID string,
 			// mid-sentence re-dates rather than "moves". An unreadable row
 			// is treated as the same sentence too: the safe wrong answer.
 			if existing, ok, gerr := p.store.GetJail(ctx, guildID, t.userID); gerr == nil && ok &&
+				p.sentenceFor(guildID, existing.JailRoleID) == zipSentence && p.sentenceFor(guildID, jailRoleID) != zipSentence {
+				// Out of the bag and into this: a first sentence, worded and
+				// recorded as one, since a zip never was (script_zip.go).
+				if zerr := p.sentenceFromZip(ctx, guildID, t.userID, jailRoleID, releaseAt, actorID, reason); zerr != nil {
+					res.failed = append(res.failed, fmt.Sprintf("%s: %v", t.userID, zerr))
+					continue
+				}
+				p.publishSentence(ctx, guildID, jailRoleID, t.userID, actorID, reason, duration, releaseAt)
+				res.jailed = append(res.jailed, t.userID)
+				continue
+			}
+			if existing, ok, gerr := p.store.GetJail(ctx, guildID, t.userID); gerr == nil && ok &&
 				p.sentenceFor(guildID, existing.JailRoleID) != p.sentenceFor(guildID, jailRoleID) {
 				if terr := p.transferJail(ctx, guildID, t, existing, jailRoleID, releaseAt); terr != nil {
 					res.failed = append(res.failed, fmt.Sprintf("%s: %v", t.userID, terr))
-					continue
-				}
-				if p.sentenceFor(guildID, existing.JailRoleID) == zipSentence {
-					// Out of the bag and into this: a first sentence, worded and
-					// recorded as one, since a zip never was (script_zip.go).
-					if serr := p.store.RestampJail(ctx, guildID, t.userID, actorID, reason, p.now()); serr != nil {
-						p.log.Error("roles: restamp a jail from the bag", "guild", guildID, "user", t.userID, "err", serr)
-					}
-					p.publishSentence(ctx, guildID, jailRoleID, t.userID, actorID, reason, duration, releaseAt)
-					res.jailed = append(res.jailed, t.userID)
 					continue
 				}
 				p.publishTransferred(ctx, guildID, t.userID, actorID, reason, p.sentenceFor(guildID, existing.JailRoleID), p.sentenceFor(guildID, jailRoleID), releaseAt)
