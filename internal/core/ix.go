@@ -227,6 +227,15 @@ func (ix *Ix) RespondPublic(embed discord.Embed, components []discord.LayoutComp
 // responded to or deferred.
 const errAlreadyAcknowledged = 40060
 
+// AutoDeferred is whether the router acknowledged ix itself, privately,
+// before the handler did: a DeferPublic after that is a no-op, and whatever
+// follows lands where only the asker sees it.
+func (ix *Ix) AutoDeferred() bool {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return ix.ack > ackNone
+}
+
 // Tell answers privately with msg, falling back to a follow-up when the
 // interaction was already acknowledged. The router's refusals and its panic
 // recovery use it; the fallback matters most there, since a handler that
@@ -304,10 +313,21 @@ func (ix *Ix) FollowUpEmbedWithFiles(embed discord.Embed, extra ...*discord.File
 
 // FollowUpEmbedWithComponents is the core helper of the same name.
 func (ix *Ix) FollowUpEmbedWithComponents(embed discord.Embed, components []discord.LayoutComponent) error {
-	return ix.edit(discord.MessageUpdate{
+	_, err := ix.FollowUpEmbedPosted(embed, components)
+	return err
+}
+
+// FollowUpEmbedPosted is FollowUpEmbedWithComponents for a caller that keeps
+// the posted message's ID.
+func (ix *Ix) FollowUpEmbedPosted(embed discord.Embed, components []discord.LayoutComponent) (string, error) {
+	m, err := ix.Rest.UpdateInteractionResponse(ix.I.ApplicationID(), ix.I.Token(), discord.MessageUpdate{
 		Embeds: &[]discord.Embed{Bulleted(embed)}, Components: &components, Files: EmbedUploads(embed),
 		Attachments: noAttachments(), AllowedMentions: noPings(),
 	})
+	if err != nil || m == nil {
+		return "", err
+	}
+	return m.ID.String(), nil
 }
 
 // DeferUpdate is DeferUpdate: a click acknowledged, nothing changed yet.

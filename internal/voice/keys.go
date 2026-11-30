@@ -161,6 +161,23 @@ const (
 	// one reviewable place does not stop being true when the surface is a
 	// web page.
 	KeyContestTicker Key = "contest.ticker"
+
+	// Recaps (internal/plugins/recaps). The recap itself is written by a
+	// model and checked in code; these are the lines around it. quiet is
+	// posted for everyone when nothing of substance happened, and fresh is
+	// told privately to whoever asked again soon after the last one, with a
+	// link to it built in code beside the line.
+	KeyRecapQuiet       Key = "recap.quiet"
+	KeyRecapFresh       Key = "recap.fresh"
+	KeyRecapOff         Key = "recap.off"
+	KeyRecapWriting     Key = "recap.writing"
+	KeyRecapNotHere     Key = "recap.not_here"
+	KeyRecapUnavailable Key = "recap.unavailable"
+	KeyRecapFailed      Key = "recap.failed"
+	KeyRecapOptedOut    Key = "recap.opted_out"
+	KeyRecapOptedIn     Key = "recap.opted_in"
+	KeyRecapLimit       Key = "recap.limit"
+	KeyRecapCantRead    Key = "recap.cant_read"
 )
 
 // Register is how much personality a surface gets.
@@ -565,6 +582,26 @@ var specs = map[Key]spec{
 		maxLen:   maxEmbedDescription,
 		fallback: "{donor} put up {prize}.",
 	},
+	KeyRecapQuiet: {
+		register: RegisterPlayful,
+		// No placeholders: the facts (window, counts, cost) are code's.
+		maxLen:   maxEmbedDescription,
+		fallback: "nothing much happened. a quiet one",
+	},
+	KeyRecapFresh: {
+		register: RegisterPlayful,
+		maxLen:   maxEmbedDescription,
+		fallback: "there's a recap from a moment ago, so here's that one",
+	},
+	KeyRecapOff:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "recaps are off in this server. an admin can turn them on at /recap settings"},
+	KeyRecapWriting:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i'm already writing one. it'll be up in a minute"},
+	KeyRecapNotHere:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i only post recaps where every member can read them. try a channel everyone can see"},
+	KeyRecapUnavailable: {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no ai budget left for a recap today, or no key on /aimod settings"},
+	KeyRecapFailed:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i couldn't write one just now. try again in a while"},
+	KeyRecapOptedOut:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "done. i'll leave your messages out of recaps from now on"},
+	KeyRecapOptedIn:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're back in. your messages can go into recaps again"},
+	KeyRecapLimit:       {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you asked for one a little while ago. give it a bit before the next"},
+	KeyRecapCantRead:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "discord isn't sending me message content, so there's nothing i can recap"},
 	KeyContestTicker: {
 		register: RegisterPlayful,
 		// No placeholders at all, deliberately: this scrolls past in a

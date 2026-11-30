@@ -128,6 +128,16 @@ var actions = map[string]meta{
 	"dragoman.dialect_undone":      {title: "Dragoman: dialect guide undone", color: core.ColorInfo},
 	"dragoman.dialect_improved":    {title: "Dragoman: dialect guide improved", color: core.ColorInfo},
 
+	// internal/plugins/recaps. Posting one is routine; what changes what
+	// every recap reads is a warning.
+	"recaps.posted":           {title: "Recaps: recap posted", color: core.ColorInfo},
+	"recaps.enabled_set":      {title: "Recaps: switched", color: core.ColorWarning},
+	"recaps.channel_exempted": {title: "Recaps: channel left out", color: core.ColorInfo},
+	"recaps.channel_included": {title: "Recaps: channel read again", color: core.ColorInfo},
+	"recaps.fresh_set":        {title: "Recaps: fresh window changed", color: core.ColorInfo},
+	"recaps.focus_set":        {title: "Recaps: focus changed", color: core.ColorWarning},
+	"recaps.optout_changed":   {title: "Recaps: member opt-out changed", color: core.ColorInfo},
+
 	// internal/plugins/rapsheet. A ban and a kick are the two things here
 	// with no undo on Discord's side, so they read as errors; everything
 	// that adds to a member's record is a warning; what settles or corrects

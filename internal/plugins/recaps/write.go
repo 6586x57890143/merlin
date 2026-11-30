@@ -1,0 +1,225 @@
+package recaps
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/disgoorg/disgo/discord"
+
+	"github.com/6586x57890143/merlin/internal/core"
+	"github.com/6586x57890143/merlin/internal/voice"
+)
+
+// errUnread is a window too little of which could be read to call it quiet.
+var errUnread = errors.New("recaps: too little could be read")
+
+// errUnusable is an answer with nothing in it that could be posted.
+var errUnusable = errors.New("recaps: nothing in the answer could be posted")
+
+// writeTimeout bounds one recap, reading and the call together. The
+// interaction's token lasts fifteen minutes.
+const writeTimeout = 4 * time.Minute
+
+// descriptionRoom is Discord's 4096 for an embed description, less a margin.
+const descriptionRoom = 4000
+
+// outcome is one recap written, or not, and what it took.
+type outcome struct {
+	plan    plan
+	sent    int
+	read    int
+	partial bool
+	recap   recap
+	cost    float64
+}
+
+// compose reads the window, as far as whoever reads dest may see it, sifts
+// it, and asks for the recap if anything of substance happened, into o as
+// it goes: what was paid for is in o however compose ends, a panic included.
+func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, o *outcome) error {
+	now := p.now()
+	rd, err := p.read(ctx, guildID, dest, cfg, now.Add(-longWindow))
+	if err != nil {
+		return err
+	}
+	kept := sift(rd.messages, cfg.OptOutUserIDs)
+	o.plan, o.read, o.partial = choose(kept, now), rd.read, rd.partial
+	if o.plan.tier == quiet {
+		// "Nothing happened" is said only of a window read to the end, and
+		// of one where something could be seen at all.
+		if rd.partial || (rd.channels > 0 && rd.unseen == rd.channels) {
+			return errUnread
+		}
+		return nil
+	}
+	pk := pack(o.plan, rd.names, cfg.OptOutUserIDs)
+	o.sent = pk.sent
+	a, err := p.engine.Ask(ctx, guildID, prompt(o.plan, pk, cfg.Focus))
+	o.cost = a.Cost
+	if err != nil {
+		return err
+	}
+	r, err := parse(a.Text, pk, o.plan.tier.highlights)
+	if err != nil {
+		return err
+	}
+	if o.recap, err = p.publishable(ctx, guildID, r); err != nil {
+		return err
+	}
+	// Nothing left to post is a quiet day only if the model said so of a
+	// window read to the end; if it wrote highlights and none survived, or
+	// the read was cut, it is a failed recap.
+	if len(o.recap.highlights) == 0 && (o.recap.offered > 0 || o.partial) {
+		return errUnusable
+	}
+	return nil
+}
+
+// post writes and posts a recap for ix, which has been deferred, on its own
+// time: a recap takes longer than a handler is given.
+func (p *Plugin) post(ix *core.Ix, cfg Config) {
+	defer p.release(ix.GuildID)
+	var o outcome
+	defer func() {
+		if r := recover(); r != nil {
+			p.log.Error("recaps: panic", "guild", ix.GuildID, "value", r)
+			// Never leave the channel a "thinking" placeholder.
+			p.failed(ix, o, fmt.Errorf("recaps: panic: %v", r))
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+	defer cancel()
+	var posted string
+	// What was paid for is booked whether or not anything is posted, and
+	// registered first so a panic after the call books it too.
+	book := context.WithoutCancel(ctx)
+	defer func() {
+		run := Run{
+			GuildID: ix.GuildID, ChannelID: ix.ChannelID, MessageID: posted, CreatedAt: p.now(), WindowHours: int(o.plan.window.Hours()),
+			Tier: o.plan.tier.name, Read: o.read, Kept: o.plan.kept, Sent: o.sent, Highlights: len(o.recap.highlights), Cost: o.cost,
+		}
+		if run.Cost > 0 || run.MessageID != "" {
+			if err := p.store.AddRun(book, run); err != nil {
+				p.log.Error("recaps: book run", "guild", ix.GuildID, "err", err)
+			}
+		}
+	}()
+	err := p.compose(ctx, ix.GuildID, ix.ChannelID, cfg, &o)
+	ctx = book
+	if err != nil {
+		p.failed(ix, o, err)
+		return
+	}
+	id, err := ix.FollowUpEmbedPosted(p.embed(ctx, ix.GuildID, o), []discord.LayoutComponent{})
+	if err != nil {
+		// Never leave the channel a "thinking" placeholder.
+		p.failed(ix, o, err)
+		return
+	}
+	posted = id
+	// A quiet line costs nothing, so it counts against nobody.
+	if o.cost > 0 {
+		p.asked(ix.GuildID, ix.UserID)
+	}
+	p.record(ctx, ix.GuildID, core.ActorSystem, "recaps.posted", "", fmt.Sprintf(
+		"channel=%s window=%q tier=%q read=%d kept=%d sent=%d highlights=%d cost=%q asked_by=%s message=%q",
+		core.MentionChannel(ix.ChannelID), windowName(o.plan.window), o.plan.tier.name, o.read, o.plan.kept, o.sent,
+		len(o.recap.highlights), dollars(o.cost), core.MentionUser(ix.UserID),
+		"[recap]("+core.MessageLink(ix.GuildID, ix.ChannelID, id)+")"))
+}
+
+// failed answers a recap that could not be written, and logs why.
+func (p *Plugin) failed(ix *core.Ix, o outcome, err error) {
+	log := p.log.With("guild", ix.GuildID, "cost", o.cost)
+	var u interface{ Unavailable() bool }
+	key := voice.KeyRecapFailed
+	switch {
+	case errors.As(err, &u) && u.Unavailable():
+		log.Info("recaps: no model", "err", err)
+		key = voice.KeyRecapUnavailable
+	case errors.Is(err, errNotHere):
+		log.Info("recaps: not here", "channel", ix.ChannelID)
+		key = voice.KeyRecapNotHere
+	case errors.Is(err, errNoAccess), errors.Is(err, errUnread):
+		log.Info("recaps: unreadable guild", "err", err)
+	default:
+		log.Error("recaps: not written", "err", err)
+	}
+	msg := p.speaker.Line(context.Background(), ix.GuildID, key, nil)
+	if o.cost > 0 {
+		msg += fmt.Sprintf("\n-# the attempt cost %s", dollars(o.cost))
+	}
+	if ferr := ix.FollowUpEmbed(core.Embed(core.ColorWarning, "no recap", msg)); ferr != nil {
+		log.Error("recaps: answer failure", "err", ferr)
+	}
+}
+
+// embed is the recap as posted: a record, so an embed, lowercase, with what
+// it cost on every one.
+func (p *Plugin) embed(ctx context.Context, guildID string, o outcome) discord.Embed {
+	title := "recap: the last " + windowName(o.plan.window)
+	var b strings.Builder
+	if len(o.recap.highlights) == 0 {
+		b.WriteString(p.speaker.Line(ctx, guildID, voice.KeyRecapQuiet, nil))
+		if o.recap.headline != "" {
+			b.WriteString("\n-# " + o.recap.headline)
+		}
+	} else {
+		b.WriteString(o.recap.headline)
+	}
+	for _, h := range o.recap.highlights {
+		var where []string
+		for i, m := range h.links {
+			label := "jump"
+			if i > 0 {
+				label = fmt.Sprint(i + 1)
+			}
+			where = append(where, "["+label+"]("+core.MessageLink(guildID, m.channelID, m.id)+")")
+		}
+		part := "\n\n**" + h.title + "**\n" + h.body + "\n-# " + core.MentionChannel(h.links[0].channelID) + " · " + strings.Join(where, " ")
+		// Whole highlights, in the order written, to Discord's limit: one cut
+		// in half loses its links.
+		if b.Len()+len(part) > descriptionRoom {
+			break
+		}
+		b.WriteString(part)
+	}
+	e := core.Embed(core.ColorInfo, title, core.TruncateEmbedDescription(b.String()))
+	e.Footer = &discord.EmbedFooter{Text: footer(o)}
+	return e
+}
+
+// footer is what one recap read and what it cost.
+func footer(o outcome) string {
+	s := fmt.Sprintf("recaps · cost %s · %s read, %s kept, %s sent · %s", dollars(o.cost),
+		count(o.read), count(o.plan.kept), count(o.sent), o.plan.tier.name)
+	if o.partial {
+		s += " · partly read"
+	}
+	return s
+}
+
+func windowName(d time.Duration) string {
+	return fmt.Sprintf("%d hours", int(d.Hours()))
+}
+
+// dollars is a cost to the hundredth of a cent, which is where recaps live.
+func dollars(v float64) string { return fmt.Sprintf("$%.4f", v) }
+
+// count is n with thousands marked.
+func count(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+func (p *Plugin) record(ctx context.Context, guildID, actor, action, was, now string) {
+	if err := p.audit.Record(ctx, guildID, actor, action, was, now); err != nil {
+		p.log.Error("recaps: audit failed", "guild", guildID, "action", action, "err", err)
+	}
+}

@@ -1,0 +1,130 @@
+# Recaps (internal/plugins/recaps). The recap is written by a model and
+# checked in code; these are the only lines of hers around it.
+#
+# recap.quiet is posted for the whole channel when nothing of substance
+# happened in the window, which is a fine thing for a server to be. It must
+# never read as a complaint about the members. recap.fresh is said privately
+# to whoever asked again soon after the last one; a link to that one is put
+# beneath it in code.
+
+recap.quiet:
+  # calm
+  - "nothing much happened. a quiet one, and that's fine"
+  - "a calm stretch. nothing big to catch up on"
+  - "all quiet. you didn't miss anything worth a recap"
+  # neutral
+  - "nothing of substance to report this time"
+  - "i read it all and there's nothing to recap"
+  # witty
+  - "i went looking for drama and found a lot of hellos"
+  - "the big news is that there is no big news"
+  # blunt
+  - "nothing happened. enjoy the peace"
+
+recap.fresh:
+  # calm
+  - "there's one from a moment ago, so here's that instead"
+  - "a recent recap already covers it. here it is"
+  - "this was recapped not long ago, here's the link"
+  # neutral
+  - "still fresh: here's the last recap"
+  - "the last recap is recent enough, so i'll point you to it"
+  # witty
+  - "i only just did this. here's the one i made earlier"
+  - "not much has changed since the last one. it's right here"
+  # blunt
+  - "already done. here"
+
+# The rest are said privately to whoever asked, or in the channel where a
+# recap was asked for and couldn't be written. Plain facts with her manner:
+# nobody here did anything wrong.
+
+recap.off:
+  - "recaps are off in this server. an admin can turn them on at /recap settings"
+  - "i don't do recaps here yet. an admin can switch them on at /recap settings"
+  - "recaps aren't switched on here. that's /recap settings, for an admin"
+  - "no recaps in this server for now. an admin can change that at /recap settings"
+  - "recaps are switched off here. ask an admin about /recap settings"
+  - "this server hasn't turned recaps on. an admin can, at /recap settings"
+  - "recaps are off. /recap settings is where an admin turns them on"
+  - "not here, recaps are off. an admin can flip that at /recap settings"
+
+recap.writing:
+  - "i'm already writing one. it'll be up in a minute"
+  - "one's on its way, give me a minute"
+  - "already on it. the recap will be up shortly"
+  - "i'm reading the day right now. hang on a minute"
+  - "a recap is being written as we speak. a minute or so"
+  - "someone just asked. it'll be up in a minute"
+  - "busy writing that one already. back in a minute"
+  - "in progress. a minute, tops"
+
+recap.not_here:
+  - "i only post recaps where every member can read them. try a channel everyone can see"
+  - "this channel isn't one everyone can read, so no recap here. try a public one"
+  - "recaps go in channels every member can see. this isn't one of them"
+  - "i can't post a recap here: not everyone can read this channel"
+  - "not here. ask in a channel the whole server can read"
+  - "a recap has to land where every member can see it. try somewhere more public"
+  - "this room is too private for a recap. try a channel everyone reads"
+  - "pick a channel every member can read and ask me there"
+
+recap.unavailable:
+  - "there's no ai budget left for a recap today, or no key on /aimod settings"
+  - "i can't afford a recap right now: the day's ai budget is spent, or there's no key"
+  - "no recap for now. the ai budget is used up for today, or no key is set"
+  - "the ai budget for today is gone, or /aimod settings has no key. try tomorrow"
+  - "out of ai budget for the day, or missing a key. no recap until then"
+  - "i'd need ai budget for that, and there's none left today or no key is set"
+  - "recaps run on the ai budget, and it's spent for today or has no key"
+  - "can't write one: no ai budget left today, or no key on /aimod settings"
+
+recap.failed:
+  - "i couldn't write one just now. try again in a while"
+  - "that recap didn't come together. give it a few minutes and ask again"
+  - "something went wrong writing it. try again a bit later"
+  - "no luck this time. ask me again in a while"
+  - "the recap fell through. try again shortly"
+  - "i couldn't finish that one. another go in a few minutes should work"
+  - "it didn't work out this time. try again later"
+  - "that one failed on my end. ask again in a little while"
+
+recap.opted_out:
+  - "done. i'll leave your messages out of recaps from now on"
+  - "you're out. your messages won't go into recaps"
+  - "got it, i won't read your messages for recaps"
+  - "your messages are left out of recaps from now on"
+  - "noted. recaps won't include anything you write"
+  - "you're off the record for recaps"
+  - "done, nothing you write goes into a recap now"
+  - "okay, i'll skip your messages when i write recaps"
+
+recap.opted_in:
+  - "you're back in. your messages can go into recaps again"
+  - "done. recaps can include your messages again"
+  - "welcome back, your messages count for recaps again"
+  - "got it, i'll read your messages for recaps again"
+  - "you're in again. recaps may mention what you write"
+  - "back on the record for recaps"
+  - "done, your messages are part of recaps again"
+  - "okay, recaps can include you again"
+
+recap.limit:
+  - "you asked for one a little while ago. give it a bit before the next"
+  - "that's enough recaps for you for now. try again later"
+  - "one recap at a time each, and yours was recent. ask again later"
+  - "i've written plenty of recaps here today. try again tomorrow, or read the last one"
+  - "easy, you just had one. ask again in a while"
+  - "recaps cost something, so there's a limit. try again later"
+  - "too soon for another one. come back in a bit"
+  - "that's the limit for now. the last recap is still worth a read"
+
+recap.cant_read:
+  - "discord isn't sending me message content, so there's nothing i can recap"
+  - "i can't read messages here: message content is switched off for me"
+  - "no recap: i'm not allowed to read message content"
+  - "i'd need message content to recap anything, and i don't have it"
+  - "message content is off for me, so i can't read the day"
+  - "without message content i can't see what anyone said, so no recap"
+  - "i can't read what was said, message content is turned off"
+  - "nothing to recap from here: i can't read message content"
