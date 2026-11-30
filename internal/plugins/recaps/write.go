@@ -37,8 +37,10 @@ type outcome struct {
 	cost    float64
 	// learning is the part of cost a tournament spent.
 	learning float64
-	// pk is what was sent, for teaching once the recap is posted.
-	pk packed
+	// pk is what was sent, and written what the model wrote before any
+	// check, for teaching once the recap is posted.
+	pk      packed
+	written recap
 }
 
 // compose reads the window, as far as whoever reads dest may see it, sifts
@@ -75,6 +77,7 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	if err != nil {
 		return err
 	}
+	o.written = r
 	if o.recap, err = p.publishable(ctx, guildID, r); err != nil {
 		return err
 	}
@@ -104,9 +107,15 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 	defer cancel()
 	var posted string
 	// What was paid for is booked whether or not anything is posted, and
-	// registered first so a panic after the call books it too.
+	// registered first so a panic after the call books it too. Booked once:
+	// as soon as a recap is up, so a vote on it a moment later finds it.
 	book := context.WithoutCancel(ctx)
-	defer func() {
+	booked := false
+	bookRun := func() {
+		if booked {
+			return
+		}
+		booked = true
 		run := Run{
 			GuildID: ix.GuildID, ChannelID: ix.ChannelID, MessageID: posted, CreatedAt: p.now(), WindowHours: int(o.plan.window.Hours()),
 			Tier: o.plan.tier.name, Read: o.read, Kept: o.plan.kept, Sent: o.sent, Highlights: len(o.recap.highlights), Cost: o.cost - o.learning,
@@ -118,14 +127,14 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		}
 		// What a tournament spent is learning, booked as its own.
 		p.bookLearning(book, ix.GuildID, o.learning)
-	}()
+	}
+	defer bookRun()
 	err := p.compose(ctx, ix.GuildID, ix.ChannelID, cfg, &o)
 	ctx = book
 	if err != nil {
 		p.failed(ix, o, err)
 		return
 	}
-	written := o.recap
 	o.recap.highlights = fit(ix.GuildID, o.recap)
 	id, err := ix.FollowUpEmbedPosted(p.embed(ctx, ix.GuildID, o), feedback(o))
 	if err != nil {
@@ -134,8 +143,11 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		return
 	}
 	posted = id
-	// Taught from what was posted, after fit, never from what was cut.
-	p.teach(ctx, ix.GuildID, o.pk, o.recap, written, written.offered >= o.plan.tier.highlights)
+	bookRun()
+	// Taught from what was posted, after fit, never from what was cut; and
+	// what the model wrote before any check, so a topic blocked by aimod's
+	// check is not mistaken for one it left out.
+	p.teach(ctx, ix.GuildID, o.pk, o.recap, o.written, o.written.offered >= o.plan.tier.highlights)
 	// A quiet line costs nothing, so it counts against nobody.
 	if o.cost > 0 {
 		p.asked(ix.GuildID, ix.UserID)

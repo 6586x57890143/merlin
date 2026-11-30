@@ -47,6 +47,7 @@ type memStore struct {
 type vote struct {
 	useful *bool
 	noise  []int
+	at     time.Time
 }
 
 func (s *memStore) Config(context.Context, string) (Config, error) {

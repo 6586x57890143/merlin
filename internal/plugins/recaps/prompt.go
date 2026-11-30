@@ -215,7 +215,7 @@ func (p *Plugin) publishable(ctx context.Context, guildID string, r recap) (reca
 	if r.headline, err = check(r.headline); err != nil {
 		return recap{}, err
 	}
-	kept := r.highlights[:0]
+	var kept []highlight // a new slice: the caller may keep the original
 	for _, h := range r.highlights {
 		if h.title, err = check(h.title); err != nil {
 			return recap{}, err

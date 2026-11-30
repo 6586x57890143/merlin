@@ -27,7 +27,7 @@ func (s *memStore) Posted(_ context.Context, _, messageID string) (Run, bool, er
 	return Run{}, false, s.err
 }
 
-func (s *memStore) Vote(_ context.Context, _, messageID, userID string, useful *bool, noise []int, _ time.Time) ([]int, error) {
+func (s *memStore) Vote(_ context.Context, _, messageID, userID string, useful *bool, noise []int, at time.Time) ([]int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
@@ -46,11 +46,12 @@ func (s *memStore) Vote(_ context.Context, _, messageID, userID string, useful *
 	if noise != nil {
 		v.noise = noise
 	}
+	v.at = at
 	s.votes[messageID][userID] = v
 	return v.noise, nil
 }
 
-func (s *memStore) Verdicts(context.Context, string, time.Time) ([]Verdict, error) {
+func (s *memStore) Verdicts(_ context.Context, _ string, since time.Time) ([]Verdict, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []Verdict
@@ -61,6 +62,9 @@ func (s *memStore) Verdicts(context.Context, string, time.Time) ([]Verdict, erro
 		}
 		v := Verdict{ChannelID: r.ChannelID, MessageID: r.MessageID, Noise: map[int]int{}}
 		for _, x := range vs {
+			if x.at.Before(since) {
+				continue
+			}
 			if x.useful != nil && *x.useful {
 				v.Useful++
 			} else if x.useful != nil {
@@ -113,13 +117,15 @@ func (s *memStore) ResetNotes(_ context.Context, _ string, at time.Time) error {
 	})
 }
 
-func (s *memStore) Voters(context.Context, string, time.Time) (int, error) {
+func (s *memStore) Voters(_ context.Context, _ string, since time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	users := map[string]bool{}
 	for _, vs := range s.votes {
-		for u := range vs {
-			users[u] = true
+		for u, x := range vs {
+			if !x.at.Before(since) {
+				users[u] = true
+			}
 		}
 	}
 	return len(users), nil

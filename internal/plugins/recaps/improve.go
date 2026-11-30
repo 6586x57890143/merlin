@@ -184,11 +184,15 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	if !cfg.Enabled || cfg.Candidate != "" || (!cfg.ProposedAt.IsZero() && now.Sub(cfg.ProposedAt) < proposeEvery) {
 		return errNotYet
 	}
-	// Feedback counts from the last change of notes (a win or a reset). An
-	// attempt starts the wait, but never throws away what was said before it.
+	// Feedback counts from the last change of notes (a win or a reset) or the
+	// last tournament: a candidate that lost was made of what came before,
+	// and the same feedback would only write it again. An attempt starts the
+	// wait, but never throws away what was said before it.
 	since := now.Add(-lookBack)
-	if cfg.RevisedAt.After(since) {
-		since = cfg.RevisedAt
+	for _, t := range []time.Time{cfg.RevisedAt, cfg.TournamentAt} {
+		if t.After(since) {
+			since = t
+		}
 	}
 	vs, err := p.store.Verdicts(ctx, guildID, since)
 	if err != nil {
@@ -428,10 +432,10 @@ func (p *Plugin) tournament(ctx context.Context, guildID string, cfg Config, o *
 	}
 	why := clipRunes(strings.TrimSpace(punctuation.Replace(v.Why)), 200)
 	if won {
-		p.record(ctx, guildID, core.ActorSystem, "recaps.notes_revised", fmt.Sprintf("%q", cfg.Notes), fmt.Sprintf("notes=%q reason=%q", cfg.Candidate, why))
+		p.record(context.WithoutCancel(ctx), guildID, core.ActorSystem, "recaps.notes_revised", fmt.Sprintf("%q", cfg.Notes), fmt.Sprintf("notes=%q reason=%q", cfg.Candidate, why))
 		return rival.Text
 	}
-	p.record(ctx, guildID, core.ActorSystem, "recaps.notes_kept", "", fmt.Sprintf("candidate=%q reason=%q", cfg.Candidate, why))
+	p.record(context.WithoutCancel(ctx), guildID, core.ActorSystem, "recaps.notes_kept", "", fmt.Sprintf("candidate=%q reason=%q", cfg.Candidate, why))
 	return champ
 }
 
