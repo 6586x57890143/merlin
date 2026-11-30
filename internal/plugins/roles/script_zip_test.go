@@ -602,8 +602,12 @@ func TestZipCacheRetriesAFailedRead(t *testing.T) {
 		t.Fatal("unreadable config reads as jail")
 	}
 	zs.err = nil
+	if p.sentenceFor(zg, "7000370") != jailSentence {
+		t.Fatal("a failed read is not retried at once (zipReadBackoff)")
+	}
+	p.now = func() time.Time { return rezipNow.Add(zipReadBackoff) }
 	if p.sentenceFor(zg, "7000370") != zipSentence {
-		t.Fatal("the next lookup should read the config")
+		t.Fatal("the next lookup after the backoff should read the config")
 	}
 }
 
@@ -827,7 +831,7 @@ func TestRemadeBagSurvivesAFailedMove(t *testing.T) {
 	ops.deleteRole(zg, old.CopyRoleID)
 	ops.setMemberJoined(zg, "7000140", nil, longAgo())
 	ops.setMemberJoined(zg, "7000141", nil, longAgo())
-	store.retargetErr = errors.New("db down")
+	ops.roleAddErr = errors.New("discord 500")
 	if _, err := p.syncZipCopy(context.Background(), zg, true); err != nil {
 		t.Fatal(err)
 	}
@@ -844,7 +848,7 @@ func TestRemadeBagSurvivesAFailedMove(t *testing.T) {
 		t.Fatalf("unzip off a retired bag, holds %v", got)
 	}
 
-	store.retargetErr = nil
+	ops.roleAddErr = nil
 	if _, err := p.syncZipCopy(context.Background(), zg, false); err != nil {
 		t.Fatal(err)
 	}
@@ -1117,8 +1121,8 @@ func TestAutoJailLeavesAHandZipAlone(t *testing.T) {
 	handlerSession(t)
 	p.handleZip(context.Background(), topInteraction("zip", userArg("user", "7000140")))
 	before, _, _ := store.GetJail(context.Background(), zg, "7000140")
-	if err := p.JailAutomatic(context.Background(), zg, "7000140", time.Hour, "spam", false); err != nil {
-		t.Fatal(err)
+	if err := p.JailAutomatic(context.Background(), zg, "7000140", time.Hour, "spam", false); !errors.Is(err, errHandZipped) {
+		t.Fatalf("expected the hand zip declined, got %v", err)
 	}
 	after, _, _ := store.GetJail(context.Background(), zg, "7000140")
 	if after.JailRoleID != before.JailRoleID || after.ReleaseAt != nil {
@@ -1172,5 +1176,61 @@ func TestUnzipRaceWithARelease(t *testing.T) {
 	_ = store.DeleteJail(context.Background(), zg, "7000140")
 	if err := p.releaseJailGuarded(context.Background(), zg, "7000140", rec, "7000140", false, p.unzipGuard(zg, ziploc)); !errors.Is(err, ErrNotJailed) {
 		t.Fatalf("expected nothing opened, got %v", err)
+	}
+}
+
+// TestUnzipAfterARejoin: Discord drops every role on leaving and nothing
+// re-bags a zip, so a rezippened member who came back can let themselves
+// out even though the bag exists and isn't on them.
+func TestUnzipAfterARejoin(t *testing.T) {
+	p, ops, _, _, _, _, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human, "7000302"}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	ops.setMemberJoined(zg, "7000140", nil, rezipNow.Add(time.Hour))
+	handlerSession(t)
+	p.handleUnzip(context.Background(), topInteraction("unzip"))
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{human, "7000302"}) {
+		t.Fatalf("expected everything back after a rejoin, holds %v", got)
+	}
+}
+
+// TestAutomaticReleaseLeavesZipsAlone: aimod undoing an incident never
+// opens a bag; zips aren't its to end.
+func TestAutomaticReleaseLeavesZipsAlone(t *testing.T) {
+	p, ops, store, _, _, _, _, _ := zipFixture(t)
+	ops.setMember(zg, "7000140", []string{human})
+	handlerSession(t)
+	p.handleZip(context.Background(), topInteraction("zip", userArg("user", "7000140")))
+	if err := p.ReleaseAutomatic(context.Background(), zg, "7000140", "undo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := store.GetJail(context.Background(), zg, "7000140"); !ok {
+		t.Fatal("the mod's zip must hold")
+	}
+}
+
+// TestZipSourceRefusesRolesWithAJob: the member, jail and vacation roles
+// and either bag can't be the ziploc role.
+func TestZipSourceRefusesRolesWithAJob(t *testing.T) {
+	p, _, _, _, _, zs, _, _ := zipFixture(t)
+	for _, id := range []string{human, zg} {
+		handlerSession(t)
+		ix := decodeIx(3, zg, "7000101", map[string]any{"custom_id": panelJail + "zipsrc", "component_type": 6, "values": []any{id}}, nil)
+		if note := p.setZip(context.Background(), ix, "zipsrc"); !strings.HasPrefix(note, "✗") {
+			t.Fatalf("%s accepted: %s", id, note)
+		}
+	}
+	if c, _ := zs.ZipConfig(context.Background(), zg); c.SourceRoleID != "" {
+		t.Fatalf("source saved: %+v", c)
+	}
+	handlerSession(t)
+	ix := decodeIx(3, zg, "7000101", map[string]any{"custom_id": panelJail + "zipsrc", "component_type": 6, "values": []any{ziploc}}, nil)
+	if note := p.setZip(context.Background(), ix, "zipsrc"); strings.HasPrefix(note, "✗") {
+		t.Fatalf("the real ziploc role refused: %s", note)
+	}
+	if c, _ := zs.ZipConfig(context.Background(), zg); c.SourceRoleID != ziploc {
+		t.Fatalf("source not saved: %+v", c)
 	}
 }

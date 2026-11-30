@@ -104,6 +104,8 @@ type Store interface {
 	// statement and unbounded, returning whose rows moved. Only the zip
 	// script uses it, when its bag is remade (script_zip.go).
 	RetargetJails(ctx context.Context, guildID, from, to string) ([]string, error)
+	// JailUsers is everyone whose row is on marker, unbounded.
+	JailUsers(ctx context.Context, guildID, marker string) ([]string, error)
 	// RestampJail rewrites who, why and when of an existing row, leaving
 	// the snapshot: a jail that starts from the zip script's bag is a fresh
 	// sentence and must not carry the bag's "merlin, rezippening, last
@@ -291,6 +293,18 @@ func (s *pgStore) RestampJail(ctx context.Context, guildID, userID, jailedBy, re
 		return ErrNotJailed
 	}
 	return nil
+}
+
+func (s *pgStore) JailUsers(ctx context.Context, guildID, marker string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT user_id FROM role_jails WHERE guild_id = $1 AND jail_role_id = $2`, guildID, marker)
+	if err != nil {
+		return nil, fmt.Errorf("roles store: jail users: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("roles store: jail users: %w", err)
+	}
+	return ids, nil
 }
 
 func (s *pgStore) RetargetJails(ctx context.Context, guildID, from, to string) ([]string, error) {

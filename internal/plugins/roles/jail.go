@@ -780,7 +780,7 @@ func (p *Plugin) releaseJailChecked(ctx context.Context, guildID, userID string,
 // may go ahead with the marker already gone (which otherwise reads as a mod
 // having let them out by hand). /unzip uses it (script_zip.go): a check
 // made before the claim can be overtaken by a jail landing on the same row.
-type releaseGuard func(rec JailRecord, held []string) (markerGoneIsOurs bool, err error)
+type releaseGuard func(rec JailRecord, member *discord.Member) (markerGoneIsOurs bool, err error)
 
 func (p *Plugin) releaseJailGuarded(ctx context.Context, guildID, userID string, rec JailRecord, actor string, dueOnly bool, guard releaseGuard) error {
 	// The timer and the sweep can both arrive at a row that has just come
@@ -828,7 +828,7 @@ func (p *Plugin) releaseJailGuarded(ctx context.Context, guildID, userID string,
 
 	markerGoneIsOurs := false
 	if guard != nil {
-		if markerGoneIsOurs, err = guard(rec, core.IDStrings(member.RoleIDs)); err != nil {
+		if markerGoneIsOurs, err = guard(rec, member); err != nil {
 			return err
 		}
 	}

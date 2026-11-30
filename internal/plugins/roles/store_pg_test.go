@@ -192,6 +192,9 @@ func TestZipRowsThroughPostgres(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].UserID != "j" {
 		t.Fatalf("sweep list: %+v %v", got, err)
 	}
+	if users, err := store.JailUsers(ctx, guild, "bag"); err != nil || len(users) != maxActiveJailChecks+5 {
+		t.Fatalf("jail users %d %v", len(users), err)
+	}
 	moved, err := store.RetargetJails(ctx, guild, "bag", "bag2")
 	if err != nil || len(moved) != maxActiveJailChecks+5 {
 		t.Fatalf("moved %d %v", len(moved), err)

@@ -833,6 +833,18 @@ func (f *fakeStore) RestampJail(_ context.Context, guildID, userID, jailedBy, re
 	return ErrNotJailed
 }
 
+func (f *fakeStore) JailUsers(_ context.Context, guildID, marker string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, rec := range f.jails {
+		if rec.GuildID == guildID && rec.JailRoleID == marker {
+			out = append(out, rec.UserID)
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeStore) RetargetJails(_ context.Context, guildID, from, to string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

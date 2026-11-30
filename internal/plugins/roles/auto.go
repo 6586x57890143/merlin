@@ -52,6 +52,11 @@ func (p *Plugin) ReleaseAutomatic(ctx context.Context, guildID, userID, reason s
 	if !ok {
 		return nil
 	}
+	if p.sentenceFor(guildID, rec.JailRoleID) == zipSentence {
+		// Never an automatic caller's to end: a mod's /zip is the mod's, and
+		// a rezippening bag the member's own (/unzip).
+		return nil
+	}
 	p.log.Info("roles: automatic release", "guild", guildID, "user", userID, "reason", reason)
 	if err := p.releaseJail(ctx, guildID, userID, rec, core.ActorSystem); err != nil && !errors.Is(err, errReleaseInProgress) {
 		return err
@@ -69,6 +74,9 @@ const zipRetries = 5
 func (p *Plugin) JailAutomatic(ctx context.Context, guildID, userID string, duration time.Duration, reason string, targetConsented bool) error {
 	return p.jailAutomatic(ctx, guildID, userID, duration, reason, targetConsented, zipRetries)
 }
+
+// errHandZipped is JailAutomatic declining a member a mod bagged by hand.
+var errHandZipped = errors.New("roles: a mod's /zip holds this member; nothing automatic is added")
 
 // errNoLongerZipped is sentenceFromZip finding, under the claim, that the
 // row stopped being a zip after the caller looked.
@@ -190,8 +198,9 @@ func (p *Plugin) jailAutomatic(ctx context.Context, guildID, userID string, dura
 	}
 	if p.sentenceFor(guildID, rec.JailRoleID) == zipSentence && !p.selfUnzippable(guildID, rec) {
 		// A mod's /zip: indefinite, and the mod's to end. A timed jail from
-		// it would hand every role back when it ran out.
-		return nil
+		// it would hand every role back when it ran out. Said as an error,
+		// so the caller doesn't record a jail that never landed.
+		return errHandZipped
 	}
 	if p.sentenceFor(guildID, rec.JailRoleID) == zipSentence {
 		// Zipped, which is not a sentence: this is the first one, from the
