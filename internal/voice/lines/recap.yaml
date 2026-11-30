@@ -60,14 +60,14 @@ recap.writing:
   - "in progress. a minute, tops"
 
 recap.not_here:
-  - "i only post recaps where every member can read them. try a channel everyone can see"
-  - "this channel isn't one everyone can read, so no recap here. try a public one"
-  - "recaps go in channels every member can see. this isn't one of them"
-  - "i can't post a recap here: not everyone can read this channel"
-  - "not here. ask in a channel the whole server can read"
-  - "a recap has to land where every member can see it. try somewhere more public"
-  - "this room is too private for a recap. try a channel everyone reads"
-  - "pick a channel every member can read and ask me there"
+  - "i couldn't find this channel, so i can't tell who would read a recap here"
+  - "no recap here: i can't see this channel well enough to know who reads it"
+  - "i can't place this channel, so i won't post a recap in it"
+  - "this channel is hidden from me, so no recap here"
+  - "i can't tell who reads this channel. try asking in its parent channel"
+  - "no recap: i can't look this channel up"
+  - "this channel didn't show up for me, so i can't recap here"
+  - "i can't work out who reads this one, so i'll pass"
 
 recap.unavailable:
   - "there's no ai budget left for a recap today, or no key on /aimod settings"

@@ -82,9 +82,8 @@ var (
 	// errNoAccess is a guild whose channel list or roles could not be read,
 	// so nothing can be told public from private.
 	errNoAccess = errors.New("recaps: the channel list or roles could not be read")
-	// errNotHere is a channel a recap can't be posted in: one merlin can't
-	// find, or one no ordinary member can read.
-	errNotHere = errors.New("recaps: not a channel every member can read")
+	// errNotHere is a channel merlin can't find, so can't tell who reads it.
+	errNotHere = errors.New("recaps: the channel asked from could not be found")
 )
 
 // guildView is a guild's channels and roles, and where a recap would land.
@@ -97,8 +96,9 @@ type guildView struct {
 }
 
 // where reads a guild's channels and roles and finds dest in them: errNoAccess
-// if they can't be read, errNotHere if dest is not a channel ordinary members
-// read. partial is a thread list that could not be read.
+// if they can't be read, errNotHere if dest can't be found. Any channel may
+// take a recap: who reads it decides what goes in (within). partial is a
+// thread list that could not be read.
 func (p *Plugin) where(ctx context.Context, guildID, dest string) (guildView, error) {
 	in := rest.WithCtx(ctx)
 	var g guildView
@@ -136,15 +136,15 @@ func (p *Plugin) where(ctx context.Context, guildID, dest string) (guildView, er
 			g.target = ch
 		}
 	}
-	if g.target == nil || !g.access.ordinary(g.target) {
+	if g.target == nil {
 		return g, errNotHere
 	}
 	return g, nil
 }
 
-// channels is what a recap posted in dest may read: channels and threads an
-// ordinary member can read, that everyone who can see dest can read too,
-// that are not left out, and that have had a message since from. partial is
+// channels is what a recap posted in dest may read: channels and threads
+// everyone who can see dest can read too, whatever else can or can't, that
+// are not left out, and that have had a message since from. partial is
 // a thread list that could not be read.
 func (p *Plugin) channels(ctx context.Context, guildID, dest string, cfg Config, from time.Time) ([]discord.GuildChannel, map[string]string, bool, error) {
 	g, err := p.where(ctx, guildID, dest)
@@ -166,7 +166,7 @@ func (p *Plugin) channels(ctx context.Context, guildID, dest string, cfg Config,
 	names := map[string]string{}
 	var out []discord.GuildChannel
 	for _, ch := range chans {
-		if left(ch) || !a.ordinary(ch) || !a.within(target, ch) || (nsfw(ch) && !nsfw(target)) {
+		if left(ch) || !a.within(target, ch) || (nsfw(ch) && !nsfw(target)) {
 			continue
 		}
 		switch ch.Type() {

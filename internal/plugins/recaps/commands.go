@@ -170,7 +170,7 @@ func (p *Plugin) panel(ctx context.Context, ix *core.Ix, note string) core.Panel
 	}
 	pn.Parts = []discord.ContainerSubComponent{
 		ui.Text(core.Readout(rows)),
-		ui.Switch("Recaps are "+state+"\n-# Anyone can post one with `/recap show`. Only channels every member can read are ever read.", toggle),
+		ui.Switch("Recaps are "+state+"\n-# Anyone can post one with `/recap show`, in any channel. It reads only what everyone who can see that channel can read.", toggle),
 		ui.Text("**Left out**: these channels, their threads and the channels in these categories are never read."),
 		ui.Row(exemptPicker(cfg.ExemptChannelIDs, !canSet)),
 		ui.Text("**Fresh for**: asking again sooner shows the last recap, at no cost."),

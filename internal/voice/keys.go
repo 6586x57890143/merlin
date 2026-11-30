@@ -597,7 +597,7 @@ var specs = map[Key]spec{
 	},
 	KeyRecapOff:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "recaps are off in this server. an admin can turn them on at /recap settings"},
 	KeyRecapWriting:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i'm already writing one. it'll be up in a minute"},
-	KeyRecapNotHere:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i only post recaps where every member can read them. try a channel everyone can see"},
+	KeyRecapNotHere:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i couldn't find this channel, so i can't tell who would read a recap here"},
 	KeyRecapUnavailable: {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no ai budget left for a recap today, or no key on /aimod settings"},
 	KeyRecapFailed:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i couldn't write one just now. try again in a while"},
 	KeyRecapOptedOut:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "done. i'll leave your messages out of recaps from now on"},

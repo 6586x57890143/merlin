@@ -102,17 +102,6 @@ func (a access) bases() []who {
 	return out
 }
 
-// ordinary is whether an ordinary member, with or without the member role,
-// can read ch.
-func (a access) ordinary(ch discord.GuildChannel) bool {
-	for _, w := range a.bases() {
-		if a.has(ch, w, readPerms) {
-			return true
-		}
-	}
-	return false
-}
-
 // within is whether everyone who can see dest can read src.
 //
 // ponytail: members holding three or more of the roles that matter at once

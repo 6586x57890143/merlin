@@ -13,6 +13,7 @@ import (
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/rest"
+	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/6586x57890143/merlin/internal/core"
 	"github.com/6586x57890143/merlin/internal/core/ui"
@@ -25,9 +26,11 @@ import (
 // Every recap carries "useful" and "not useful" and a pick of the
 // highlights that were noise. Once enough has been said, one call rewrites
 // the guild's notes (what makes a good recap here) from the current notes
-// and what was liked and what was noise: the titles of past recaps, read
-// back from Discord, where they are posted for everyone already. Nothing
-// members wrote reaches the reviser, and nothing is stored but the notes.
+// and what was liked and what was noise: the titles of past recaps posted
+// where ordinary members read (openChannels), read back from Discord where
+// they already stand. A recap in a staff room or the jail is taken for its
+// own readers and never shapes the guild's notes. Nothing members wrote
+// reaches the reviser, and nothing is stored but the notes.
 // The rewrite is a candidate. On the next recap asked for, the same
 // window, already in memory, is written twice, with the current notes and
 // with the candidate, and a judge who knows neither picks the better
@@ -231,6 +234,12 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	if took, err := p.store.Stamp(ctx, guildID, cfg, now); err != nil || !took {
 		return err
 	}
+	// Only recaps where ordinary members read them teach the guild's notes.
+	open, err := p.openChannels(ctx, guildID)
+	if err != nil {
+		return err
+	}
+	vs = slices.DeleteFunc(vs, func(v Verdict) bool { return !open[v.ChannelID] })
 	var b strings.Builder
 	shown, heard := 0, []string{}
 	for i, v := range vs[:min(len(vs), lookRecaps)] {
@@ -572,4 +581,33 @@ func judged(r recap, pk packed) string {
 		b.WriteString("\n- " + back(h.title) + ": " + back(h.body))
 	}
 	return b.String()
+}
+
+// openChannels is the guild's channels an ordinary member reads: @everyone,
+// with or without the member role. Threads are left out, as their readers
+// can be fewer.
+func (p *Plugin) openChannels(ctx context.Context, guildID string) (map[string]bool, error) {
+	gid, err := snowflake.Parse(guildID)
+	if err != nil {
+		return nil, err
+	}
+	in := rest.WithCtx(ctx)
+	chans, err := p.history.GetGuildChannels(gid, in)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errNoAccess, err)
+	}
+	roles, err := p.history.GetRoles(gid, in)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errNoAccess, err)
+	}
+	a := newAccess(gid, core.ID(p.memberRole(guildID)), roles)
+	open := map[string]bool{}
+	for _, ch := range chans {
+		for _, w := range a.bases() {
+			if a.has(ch, w, readPerms) {
+				open[ch.ID().String()] = true
+			}
+		}
+	}
+	return open, nil
 }
