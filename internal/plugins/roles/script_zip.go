@@ -89,7 +89,7 @@ func (p *Plugin) HandleMessage(m discord.Message) {
 	}
 	g := m.GuildID.String()
 	bags, ok := p.zip.cached(g)
-	if !ok || bags.copy == "" || !slices.Contains(m.Member.RoleIDs, core.ID(bags.copy)) {
+	if !ok || !slices.ContainsFunc(m.Member.RoleIDs, func(id snowflake.ID) bool { return bags.holds(id.String()) }) {
 		return
 	}
 	// /unzip is refused where this plugin is off, so don't point at it.
@@ -580,22 +580,35 @@ func (p *Plugin) remakeOrForget(ctx context.Context, guildID, roleID string) {
 	// Nobody in it and the script off is an admin cleaning up: let the
 	// role go. An unreadable answer remakes it, the direction that
 	// strands nobody.
-	if !p.scriptOn(ctx, guildID, scriptZip) {
-		if held, err := p.zips.Zipped(ctx, guildID, roleID); err == nil && !held {
-			// A retired bag with rows still to move keeps its name, or those
-			// rows would stop reading as zips.
-			prev := p.zipBags(guildID).prev
-			if err := p.zips.SetZipCopy(ctx, guildID, "", prev); err != nil {
-				p.log.Error("roles: zip: forget the deleted bag", "guild", guildID, "err", err)
-				return
-			}
-			p.zip.set(guildID, zipRoles{prev: prev})
-			return
-		}
+	if !p.scriptOn(ctx, guildID, scriptZip) && p.forgetEmptyBag(ctx, guildID, roleID) {
+		return
 	}
 	if _, err := p.syncZipCopy(ctx, guildID, true); err != nil {
 		p.log.Error("roles: zip: remake the bag", "guild", guildID, "err", err)
 	}
+}
+
+// forgetEmptyBag lets go of a deleted bag nobody is in, under the same
+// lock as making one, so a sync racing it can't have its new bag cleared.
+// Reports whether it did.
+func (p *Plugin) forgetEmptyBag(ctx context.Context, guildID, roleID string) bool {
+	p.zip.syncMu.Lock()
+	defer p.zip.syncMu.Unlock()
+	cfg, err := p.zips.ZipConfig(ctx, guildID)
+	if err != nil || cfg.CopyRoleID != roleID {
+		return err == nil // already replaced: nothing to forget
+	}
+	if held, err := p.zips.Zipped(ctx, guildID, roleID); err != nil || held {
+		return false
+	}
+	// A retired bag with rows still to move keeps its name, or those rows
+	// would stop reading as zips.
+	if err := p.zips.SetZipCopy(ctx, guildID, "", cfg.PrevCopyRoleID); err != nil {
+		p.log.Error("roles: zip: forget the deleted bag", "guild", guildID, "err", err)
+		return false
+	}
+	p.zip.set(guildID, zipRoles{prev: cfg.PrevCopyRoleID})
+	return true
 }
 
 // forget drops what this process knows of guildID's zip script, so a
@@ -629,6 +642,11 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 		return nil
 	}
 	if p.dryRun(guildID) || !p.scriptOn(ctx, guildID, scriptZip) || p.zips == nil {
+		return nil
+	}
+	if p.pluginOn != nil && !p.pluginOn(guildID) {
+		// /unzip is refused where this plugin is off: bagging here would be
+		// a bag with no way out.
 		return nil
 	}
 	if p.activity == nil {
@@ -674,11 +692,11 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 	if err != nil {
 		return err
 	}
-	staff, err := p.staffTest(guildID)
+	skip, unseen, err := p.zipSpared(guildID)
 	if err != nil {
-		return fmt.Errorf("roles: zip: read roles: %w", err)
+		return fmt.Errorf("roles: zip: read roles and channels: %w", err)
 	}
-	quiet, complete, err := p.quietMembers(guildID, access, since, active, unzipped, staff)
+	quiet, complete, err := p.quietMembers(guildID, access, since, active, unzipped, skip)
 	if err != nil {
 		return fmt.Errorf("roles: zip: list members: %w", err)
 	}
@@ -713,6 +731,9 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 		p.log.Error("roles: zip: prune unzips", "guild", guildID, "err", err)
 	}
 	detail := fmt.Sprintf("zipped=%d failed=%d quiet_days=%d bag=%s", len(zipped), failed, cfg.InactiveDays, core.MentionRole(copyID))
+	if n := unseen(); n > 0 {
+		detail += fmt.Sprintf(" spared_unseen=%d", n)
+	}
 	if capped {
 		detail += fmt.Sprintf(" capped_at=%d", maxZipPerRun)
 	}
@@ -726,7 +747,7 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 // unzipped since then, not a bot, and someone an automatic action may
 // touch (CanModerate with no actor refuses staff). complete is false when
 // the list ran out of pages.
-func (p *Plugin) quietMembers(guildID, access string, since time.Time, active, unzipped map[string]bool, staff func([]string) bool) (out []jailTarget, complete bool, err error) {
+func (p *Plugin) quietMembers(guildID, access string, since time.Time, active, unzipped map[string]bool, spared func(userID string, held []string) bool) (out []jailTarget, complete bool, err error) {
 	var after snowflake.ID
 	for range maxMemberScanPages {
 		page, err := p.ops(guildID).GetMembers(core.ID(guildID), memberPageSize, after)
@@ -740,7 +761,7 @@ func (p *Plugin) quietMembers(guildID, access string, since time.Time, active, u
 			case m.User.ID == 0, m.User.Bot, m.User.ID == p.botID,
 				!slices.Contains(roles, access),
 				m.JoinedAt == nil || !m.JoinedAt.Before(since),
-				active[id], unzipped[id], staff(roles):
+				active[id], unzipped[id], spared(id, roles):
 				continue
 			}
 			if p.perms.CanModerate(guildID, nil, id, roles) != nil {
@@ -766,15 +787,30 @@ const zipStaffPerms = discord.PermissionAdministrator | discord.PermissionManage
 	discord.PermissionManageChannels | discord.PermissionModerateMembers | discord.PermissionManageMessages |
 	discord.PermissionKickMembers | discord.PermissionBanMembers
 
-// staffTest reports, for a member's roles, whether they hold a mod role or
-// any role granting zipStaffPerms.
-func (p *Plugin) staffTest(guildID string) (func([]string) bool, error) {
-	roles, err := p.ops(guildID).GetRoles(core.ID(guildID))
+// zipSpared answers, for a member, whether the rezippening must leave them
+// alone whatever statistics says: staff (a mod role, or a role granting
+// zipStaffPerms), and anyone who can see a channel merlin can't. Discord
+// only sends merlin the messages it can read, so a member who talks only
+// where merlin can't look reads as silent; their quiet can't be vouched
+// for. unseen counts the members spared for that second reason.
+func (p *Plugin) zipSpared(guildID string) (spared func(userID string, held []string) bool, unseen func() int, err error) {
+	ops := p.ops(guildID)
+	list, err := ops.GetRoles(core.ID(guildID))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	channels, err := ops.GetGuildChannels(core.ID(guildID))
+	if err != nil {
+		return nil, nil, err
+	}
+	bot, err := ops.GetMember(core.ID(guildID), p.botID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read merlin's own roles: %w", err)
+	}
+	roles := make(map[string]discord.Role, len(list))
 	staff := map[string]bool{}
-	for _, r := range roles {
+	for _, r := range list {
+		roles[r.ID.String()] = r
 		if r.Permissions&zipStaffPerms != 0 {
 			staff[r.ID.String()] = true
 		}
@@ -782,9 +818,59 @@ func (p *Plugin) staffTest(guildID string) (func([]string) bool, error) {
 	for _, id := range p.jailChannelConfig.ModRoleIDs(guildID) {
 		staff[id] = true
 	}
-	return func(held []string) bool {
-		return slices.ContainsFunc(held, func(id string) bool { return staff[id] })
-	}, nil
+	var hidden []discord.GuildChannel
+	for _, ch := range channels {
+		if ch.Type() != discord.ChannelTypeGuildCategory && !canView(ch, guildID, roles, core.IDStrings(bot.RoleIDs), p.botID.String()) {
+			hidden = append(hidden, ch)
+		}
+	}
+	n := 0
+	return func(userID string, held []string) bool {
+		if slices.ContainsFunc(held, func(id string) bool { return staff[id] }) {
+			return true
+		}
+		for _, ch := range hidden {
+			if canView(ch, guildID, roles, held, userID) {
+				n++
+				return true
+			}
+		}
+		return false
+	}, func() int { return n }, nil
+}
+
+// canView is Discord's rule for View Channel on ch for a member holding
+// held: @everyone and their roles' permissions, Administrator over all,
+// then the channel's @everyone overwrite, their roles' overwrites
+// together, and their own.
+func canView(ch discord.GuildChannel, guildID string, roles map[string]discord.Role, held []string, userID string) bool {
+	perms := roles[guildID].Permissions
+	for _, id := range held {
+		perms |= roles[id].Permissions
+	}
+	if perms&discord.PermissionAdministrator != 0 {
+		return true
+	}
+	ows := core.Overwrites(ch.PermissionOverwrites())
+	var allow, deny discord.Permissions
+	for _, ow := range ows {
+		if ow.Type == discord.PermissionOverwriteTypeRole && ow.ID.String() == guildID {
+			perms = perms&^ow.Deny | ow.Allow
+		}
+	}
+	for _, ow := range ows {
+		if ow.Type == discord.PermissionOverwriteTypeRole && ow.ID.String() != guildID && slices.Contains(held, ow.ID.String()) {
+			allow |= ow.Allow
+			deny |= ow.Deny
+		}
+	}
+	perms = perms&^deny | allow
+	for _, ow := range ows {
+		if ow.Type == discord.PermissionOverwriteTypeMember && ow.ID.String() == userID {
+			perms = perms&^ow.Deny | ow.Allow
+		}
+	}
+	return perms&discord.PermissionViewChannel != 0
 }
 
 func (p *Plugin) auditZip(ctx context.Context, guildID, actor, action, detail string) {
@@ -948,7 +1034,7 @@ func (p *Plugin) handleUnzip(ctx context.Context, ix *core.Ix) {
 	// the server's own bag: that is a decision, not a gap.
 	err = p.releaseJailGuarded(ctx, g, u, rec, u, false, p.unzipGuard(g, cfg.SourceRoleID))
 	switch {
-	case errors.Is(err, errNotUnzippable):
+	case errors.Is(err, errNotUnzippable), errors.Is(err, ErrNotJailed):
 		say(core.ColorInfo, "Not zipped", voice.KeyZipNotZipped)
 		return
 	case errors.Is(err, errStaffBag):

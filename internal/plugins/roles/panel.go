@@ -504,7 +504,7 @@ func (p *Plugin) setScript(ctx context.Context, ix *core.Ix, name string, enable
 	if p.scripts == nil {
 		return "✗ This deployment has no script store."
 	}
-	if name == scriptZip && enabled {
+	if name == scriptZip && enabled && !p.scriptOn(ctx, ix.GuildID, scriptZip) {
 		// The first rezippening is at least a day away, so turning the script
 		// on never bags anyone without warning. Written before the switch, so
 		// a failure leaves the script off rather than on with no date.

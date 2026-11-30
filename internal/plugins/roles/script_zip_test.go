@@ -144,6 +144,10 @@ func zipFixture(t *testing.T) (*Plugin, *fakeOps, *fakeStore, *fakeAudit, *fakeP
 	}}
 	p := newTestPlugin(ops, store, settings, audit, perms, sched)
 	p.now = func() time.Time { return rezipNow }
+	// merlin herself, able to see everything.
+	ops.roles[zg] = append(ops.roles[zg], &frole{ID: "7000901", Name: "merlin", Permissions: discord.PermissionAdministrator})
+	ops.setMember(zg, "7000900", []string{"7000901"})
+	p.botID = core.ID("7000900")
 	scripts := newFakeScripts()
 	scripts.on[zg+":"+scriptZip] = true
 	p.scripts = scripts
@@ -1028,10 +1032,145 @@ func TestJailFromTheBagRechecksUnderTheClaim(t *testing.T) {
 	_ = store.TransferJail(context.Background(), zg, "7000140", "7000990", &week)
 	_ = store.RestampJail(context.Background(), zg, "7000140", "7000101", "raid", rezipNow)
 	hour := rezipNow.Add(time.Hour)
-	if err := p.sentenceFromZip(context.Background(), zg, "7000140", "7000990", &hour, core.ActorSystem, "spam"); !errors.Is(err, errNoLongerZipped) {
+	if err := p.sentenceFromZip(context.Background(), zg, "7000140", "7000990", &hour, core.ActorSystem, "spam", true); !errors.Is(err, errNoLongerZipped) {
 		t.Fatalf("expected a refusal, got %v", err)
 	}
 	if row, _, _ := store.GetJail(context.Background(), zg, "7000140"); !row.ReleaseAt.Equal(week) || row.JailedBy != "7000101" {
 		t.Fatalf("the mod's jail changed: %+v", row)
+	}
+}
+
+// TestRezipSparesWhatMerlinCantSee: a member who can see a channel merlin
+// can't may be talking there, so their quiet can't be vouched for.
+func TestRezipSparesWhatMerlinCantSee(t *testing.T) {
+	p, ops, store, audit, _, _, _, _ := zipFixture(t)
+	// merlin is an ordinary member here, not an admin.
+	for _, r := range ops.roles[zg] {
+		if r.ID == "7000901" {
+			r.Permissions = discord.PermissionViewChannel
+		}
+	}
+	ops.roles[zg] = append(ops.roles[zg], &frole{ID: "7000385", Name: "secret club"})
+	ops.channel["7000613"] = &fch{ID: "7000613", GuildID: zg, Type: discord.ChannelTypeGuildText, PermissionOverwrites: []*fow{
+		{ID: zg, Type: discord.PermissionOverwriteTypeRole, Deny: discord.PermissionViewChannel},
+		{ID: "7000385", Type: discord.PermissionOverwriteTypeRole, Allow: discord.PermissionViewChannel},
+	}}
+	ops.setMemberJoined(zg, "7000140", []string{human, "7000385"}, longAgo())
+	ops.setMemberJoined(zg, "7000141", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := store.GetJail(context.Background(), zg, "7000140"); ok {
+		t.Fatal("a member who can see what merlin can't must be spared")
+	}
+	if _, ok, _ := store.GetJail(context.Background(), zg, "7000141"); !ok {
+		t.Fatal("the ordinary quiet member should be bagged")
+	}
+	audit.mu.Lock()
+	defer audit.mu.Unlock()
+	found := false
+	for _, r := range audit.records {
+		found = found || (r.action == "roles.rezippened" && strings.Contains(r.newValue, "spared_unseen=1"))
+	}
+	if !found {
+		t.Fatalf("expected spared_unseen in the audit: %+v", audit.records)
+	}
+}
+
+func TestCanView(t *testing.T) {
+	const r, admin, blocked, plain = "7000701", "7000702", "7000709", "7000708"
+	roles := map[string]discord.Role{zg: {Permissions: discord.PermissionViewChannel}, r: {}, admin: {Permissions: discord.PermissionAdministrator}}
+	ch := (&fch{ID: "7000700", GuildID: zg, Type: discord.ChannelTypeGuildText, PermissionOverwrites: []*fow{
+		{ID: zg, Type: discord.PermissionOverwriteTypeRole, Deny: discord.PermissionViewChannel},
+		{ID: r, Type: discord.PermissionOverwriteTypeRole, Allow: discord.PermissionViewChannel},
+		{ID: blocked, Type: discord.PermissionOverwriteTypeMember, Deny: discord.PermissionViewChannel},
+	}}).Disgo()
+	for _, c := range []struct {
+		held []string
+		user string
+		want bool
+	}{{nil, plain, false}, {[]string{r}, plain, true}, {[]string{r}, blocked, false}, {[]string{admin}, blocked, true}} {
+		if got := canView(ch, zg, roles, c.held, c.user); got != c.want {
+			t.Errorf("canView(%v, %s) = %v", c.held, c.user, got)
+		}
+	}
+}
+
+// TestRezipWaitsWherePluginOff: no bag with no way out.
+func TestRezipWaitsWherePluginOff(t *testing.T) {
+	p, ops, store, _, _, zs, act, _ := zipFixture(t)
+	p.WithZip(zs, act, func(string) bool { return false })
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	_ = p.rezip(context.Background(), zg)
+	if _, ok, _ := store.GetJail(context.Background(), zg, "7000140"); ok {
+		t.Fatal("nobody bagged where the plugin is off")
+	}
+}
+
+// TestAutoJailLeavesAHandZipAlone: a mod's /zip is the mod's to end; an
+// automatic jail must not turn it into a sentence that hands roles back.
+func TestAutoJailLeavesAHandZipAlone(t *testing.T) {
+	p, ops, store, _, _, _, _, _ := zipFixture(t)
+	ops.roles[zg] = append(ops.roles[zg], &frole{ID: "7000990", Name: "birdjailed"})
+	p.jailChannelConfig.(*fakeSettings).markerRole[zg] = "7000990"
+	ops.setMember(zg, "7000140", []string{human})
+	handlerSession(t)
+	p.handleZip(context.Background(), topInteraction("zip", userArg("user", "7000140")))
+	before, _, _ := store.GetJail(context.Background(), zg, "7000140")
+	if err := p.JailAutomatic(context.Background(), zg, "7000140", time.Hour, "spam", false); err != nil {
+		t.Fatal(err)
+	}
+	after, _, _ := store.GetJail(context.Background(), zg, "7000140")
+	if after.JailRoleID != before.JailRoleID || after.ReleaseAt != nil {
+		t.Fatalf("hand zip changed: %+v", after)
+	}
+}
+
+// TestJailingAnAbsentZippedMemberIsPending: they're not here, so it is
+// recorded for their arrival, not announced as done.
+func TestJailingAnAbsentZippedMemberIsPending(t *testing.T) {
+	p, ops, store, _, _, _, _, _ := zipFixture(t)
+	ops.roles[zg] = append(ops.roles[zg], &frole{ID: "7000990", Name: "birdjailed"})
+	p.jailChannelConfig.(*fakeSettings).markerRole[zg] = "7000990"
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	ops.mu.Lock()
+	delete(ops.members, memberKey(zg, "7000140"))
+	ops.mu.Unlock()
+	res := p.jailMany(context.Background(), zg, "7000990", []jailTarget{{userID: "7000140", absent: true}}, time.Hour, "7000101", "raid")
+	if len(res.pending) != 1 || len(res.jailed) != 0 {
+		t.Fatalf("result %+v", res)
+	}
+	if row, _, _ := store.GetJail(context.Background(), zg, "7000140"); row.JailRoleID != "7000990" {
+		t.Fatalf("row %+v", row)
+	}
+}
+
+// TestReenablingKeepsTheFirstRun: clicking on while on moves nothing.
+func TestReenablingKeepsTheFirstRun(t *testing.T) {
+	p, _, _, _, _, zs, _, _ := zipFixture(t)
+	before, _ := zs.ZipConfig(context.Background(), zg)
+	handlerSession(t)
+	p.setScript(context.Background(), topInteraction("roles"), scriptZip, true)
+	after, _ := zs.ZipConfig(context.Background(), zg)
+	if !after.FirstRunAt.Equal(*before.FirstRunAt) {
+		t.Fatalf("first run moved from %v to %v", before.FirstRunAt, after.FirstRunAt)
+	}
+}
+
+// TestUnzipRaceWithARelease: a mod's release landing first means /unzip
+// opened nothing, and says so.
+func TestUnzipRaceWithARelease(t *testing.T) {
+	p, ops, store, _, _, _, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, _ := store.GetJail(context.Background(), zg, "7000140")
+	_ = store.DeleteJail(context.Background(), zg, "7000140")
+	if err := p.releaseJailGuarded(context.Background(), zg, "7000140", rec, "7000140", false, p.unzipGuard(zg, ziploc)); !errors.Is(err, ErrNotJailed) {
+		t.Fatalf("expected nothing opened, got %v", err)
 	}
 }

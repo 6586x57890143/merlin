@@ -798,6 +798,10 @@ func (p *Plugin) releaseJailGuarded(ctx context.Context, guildID, userID string,
 		return err
 	}
 	if !exists {
+		if guard != nil {
+			// Somebody else let them out first; nothing was opened here.
+			return ErrNotJailed
+		}
 		return nil
 	}
 	rec = current

@@ -214,6 +214,13 @@ func (p *Plugin) ForgetGuild(guildID string) {
 	p.forgetJailRole(guildID)
 	p.forgetVacationRole(guildID)
 	p.zip.forget(guildID)
+	// The scheduler forgets the job too (UnregisterGuild in main); this
+	// makes it so without relying on that, so a re-invite registers afresh.
+	if p.sched != nil {
+		if err := p.sched.Unregister(scheduler.JobKey(guildID, rezipJob)); err != nil {
+			p.log.Error("roles: zip: unregister on forget", "guild", guildID, "err", err)
+		}
+	}
 	p.visibilityMu.Lock()
 	delete(p.visibilityReady, guildID)
 	delete(p.visibilityPending, guildID)

@@ -124,12 +124,18 @@ func (p *Plugin) jailMany(ctx context.Context, guildID, jailRoleID string,
 				p.sentenceFor(guildID, existing.JailRoleID) == zipSentence && p.sentenceFor(guildID, jailRoleID) != zipSentence {
 				// Out of the bag and into this: a first sentence, worded and
 				// recorded as one, since a zip never was (script_zip.go).
-				if zerr := p.sentenceFromZip(ctx, guildID, t.userID, jailRoleID, releaseAt, actorID, reason); zerr != nil {
+				if zerr := p.sentenceFromZip(ctx, guildID, t.userID, jailRoleID, releaseAt, actorID, reason, false); zerr != nil {
 					res.failed = append(res.failed, fmt.Sprintf("%s: %v", t.userID, zerr))
 					continue
 				}
 				p.publishSentence(ctx, guildID, jailRoleID, t.userID, actorID, reason, duration, releaseAt)
-				res.jailed = append(res.jailed, t.userID)
+				if t.absent {
+					// Not here: recorded, applied on arrival, like any absent
+					// target (no DM, no announcement).
+					res.pending = append(res.pending, t.userID)
+				} else {
+					res.jailed = append(res.jailed, t.userID)
+				}
 				continue
 			}
 			if existing, ok, gerr := p.store.GetJail(ctx, guildID, t.userID); gerr == nil && ok &&

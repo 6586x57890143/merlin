@@ -80,7 +80,10 @@ var errNoLongerZipped = errors.New("roles: no longer zipped")
 // shortened or re-attributed), moves the row and strips to the new marker,
 // and restamps who, why and when, since a jail from the bag is a first
 // sentence and not the bag's "merlin, rezippening, last Monday".
-func (p *Plugin) sentenceFromZip(ctx context.Context, guildID, userID, marker string, releaseAt *time.Time, actor, reason string) error {
+//
+// onlyRezip refuses a mod's /zip as well (errNoLongerZipped): an automatic
+// caller may not turn a mod's indefinite bag into a sentence that ends.
+func (p *Plugin) sentenceFromZip(ctx context.Context, guildID, userID, marker string, releaseAt *time.Time, actor, reason string, onlyRezip bool) error {
 	key := jailKey(guildID, userID)
 	if !p.claim(key) {
 		return errReleaseInProgress
@@ -93,7 +96,7 @@ func (p *Plugin) sentenceFromZip(ctx context.Context, guildID, userID, marker st
 	if !ok {
 		return ErrNotJailed
 	}
-	if p.sentenceFor(guildID, from.JailRoleID) != zipSentence {
+	if p.sentenceFor(guildID, from.JailRoleID) != zipSentence || (onlyRezip && !p.selfUnzippable(guildID, from)) {
 		return errNoLongerZipped
 	}
 	t := jailTarget{userID: userID}
@@ -185,12 +188,17 @@ func (p *Plugin) jailAutomatic(ctx context.Context, guildID, userID string, dura
 		// way again; the next offence will jail them cleanly.
 		return nil
 	}
+	if p.sentenceFor(guildID, rec.JailRoleID) == zipSentence && !p.selfUnzippable(guildID, rec) {
+		// A mod's /zip: indefinite, and the mod's to end. A timed jail from
+		// it would hand every role back when it ran out.
+		return nil
+	}
 	if p.sentenceFor(guildID, rec.JailRoleID) == zipSentence {
 		// Zipped, which is not a sentence: this is the first one, from the
 		// bag (script_zip.go). A zip is indefinite, so the check below would
 		// otherwise leave them in it with nothing done.
 		at := p.now().Add(duration)
-		if err := p.sentenceFromZip(ctx, guildID, userID, jailRoleID, &at, core.ActorSystem, reason); err != nil {
+		if err := p.sentenceFromZip(ctx, guildID, userID, jailRoleID, &at, core.ActorSystem, reason, true); err != nil {
 			// /unzip is letting them out this moment (claim held, or the row
 			// just went), or a mod's jail landed first (no longer a zip).
 			// Either way the next pass sees what is there now: an ordinary
