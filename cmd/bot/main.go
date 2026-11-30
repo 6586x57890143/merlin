@@ -722,7 +722,6 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 		rolesPlugin.ForgetGuild(gd.ID)
 		aimodPlugin.ForgetGuild(gd.ID)
 		dragomanPlugin.ForgetGuild(gd.ID)
-		recapsPlugin.ForgetGuild(gd.ID)
 		contestPlugin.ForgetGuild(gd.ID)
 		rapsheetPlugin.ForgetGuild(gd.ID)
 		statisticsPlugin.ForgetGuild(gd.ID)

@@ -36,6 +36,9 @@ func TestSiftKeepsSubstanceAndWhatTheRoomTookUp(t *testing.T) {
 		{msgAt("6", general, "3", "https://example.com/x", 55), false},
 		{msgAt("7", general, "3", "<:pog:123> <:pog:123>", 54), false},
 		{msgAt("8", general, "4", "too short", 53), false},
+		{msgAt("11", general, "4", "too cool lol", 48), false},
+		{msgAt("12", general, "4", "good good goood", 47), false},
+		{msgAt("13", general, "4", "hello hello everyone", 46), false},
 		{bot, false},
 		{msgAt("10", general, "5", "i opted out of recaps and should stay out", 49), false},
 	} {
@@ -74,7 +77,7 @@ func TestSiftCountsRepliesAndDropsRepeats(t *testing.T) {
 
 func TestSquash(t *testing.T) {
 	for in, want := range map[string]string{"lolll": "lol", "hahahaha": "haha", "sooo": "so", "okay": "okay"} {
-		if got := squash(in); got != want {
+		if got := squash(in, 1); got != want {
 			t.Errorf("squash(%q) = %q, want %q", in, got, want)
 		}
 	}
@@ -245,7 +248,7 @@ func TestThePanelShowsWhatRecapsCost(t *testing.T) {
 	}
 	ix, _ := paneltest.IxCommand(t, op, "recap", nil)
 	text := paneltest.IxTexts(r.p.panel(t.Context(), ix, ""))
-	for _, want := range []string{"24 hours, normal, $0.0100", "1 recaps, $0.0120", "2 recaps, $0.0420", "$0.0210 a recap", "$0.50 of $2.00", "$1.60 all ai"} {
+	for _, want := range []string{"24 hours, normal, $0.0100", "$0.0120 · 1 posted · 2 calls", "$0.0420 · 2 posted · 3 calls", "per call", "$0.0140", "$0.50 of $2.00", "$1.60 all ai"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("panel is missing %q:\n%s", want, text)
 		}
@@ -367,7 +370,6 @@ func TestInitRegistersAFullyWiredCommandTree(t *testing.T) {
 	if r.p.Perms(guild) != 0 {
 		t.Error("an off guild asks for permissions")
 	}
-	r.p.ForgetGuild(guild)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err := r.p.Shutdown(ctx); err != nil {

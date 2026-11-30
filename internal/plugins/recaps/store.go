@@ -36,10 +36,11 @@ type Run struct {
 	Cost                                float64
 }
 
-// Spend is what recaps cost over a stretch.
+// Spend is what recaps cost over a stretch: posted recaps, every paid call
+// (failed ones too), and what all of it cost.
 type Spend struct {
-	Recaps int
-	Cost   float64
+	Recaps, Calls int
+	Cost          float64
 }
 
 type Store interface {
@@ -50,8 +51,8 @@ type Store interface {
 	SetFocus(ctx context.Context, guildID, focus string) error
 	SetFresh(ctx context.Context, guildID string, minutes int) error
 	AddRun(ctx context.Context, r Run) error
-	// Latest is the guild's last posted recap.
-	Latest(ctx context.Context, guildID string) (Run, bool, error)
+	// Latest is the last recap posted in channelID, or anywhere for "".
+	Latest(ctx context.Context, guildID, channelID string) (Run, bool, error)
 	// SpentSince counts every run since, posted or not.
 	SpentSince(ctx context.Context, guildID string, since time.Time) (Spend, error)
 	// PruneBefore is audit.Pruner.
@@ -129,10 +130,10 @@ func (s *pgStore) AddRun(ctx context.Context, r Run) error {
 	return nil
 }
 
-func (s *pgStore) Latest(ctx context.Context, guildID string) (Run, bool, error) {
+func (s *pgStore) Latest(ctx context.Context, guildID, channelID string) (Run, bool, error) {
 	r := Run{GuildID: guildID}
 	err := s.pool.QueryRow(ctx, `SELECT channel_id, message_id, created_at, window_hours, tier, read_count, kept_count, sent_count, highlights, cost_usd
-		FROM recaps_runs WHERE guild_id = $1 AND message_id <> '' ORDER BY created_at DESC LIMIT 1`, guildID).
+		FROM recaps_runs WHERE guild_id = $1 AND message_id <> '' AND ($2 = '' OR channel_id = $2) ORDER BY created_at DESC LIMIT 1`, guildID, channelID).
 		Scan(&r.ChannelID, &r.MessageID, &r.CreatedAt, &r.WindowHours, &r.Tier, &r.Read, &r.Kept, &r.Sent, &r.Highlights, &r.Cost)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, false, nil
@@ -145,8 +146,8 @@ func (s *pgStore) Latest(ctx context.Context, guildID string) (Run, bool, error)
 
 func (s *pgStore) SpentSince(ctx context.Context, guildID string, since time.Time) (Spend, error) {
 	var sp Spend
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE message_id <> ''), COALESCE(sum(cost_usd), 0) FROM recaps_runs
-		WHERE guild_id = $1 AND created_at >= $2`, guildID, since).Scan(&sp.Recaps, &sp.Cost); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE message_id <> ''), count(*) FILTER (WHERE cost_usd > 0), COALESCE(sum(cost_usd), 0)
+		FROM recaps_runs WHERE guild_id = $1 AND created_at >= $2`, guildID, since).Scan(&sp.Recaps, &sp.Calls, &sp.Cost); err != nil {
 		return Spend{}, fmt.Errorf("recaps store: spend: %w", err)
 	}
 	return sp, nil

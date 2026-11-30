@@ -36,6 +36,7 @@ type Engine interface {
 type History interface {
 	GetGuildChannels(guildID snowflake.ID, opts ...rest.RequestOpt) ([]discord.GuildChannel, error)
 	GetActiveGuildThreads(guildID snowflake.ID, opts ...rest.RequestOpt) (*discord.GuildActiveThreads, error)
+	GetPublicArchivedThreads(channelID snowflake.ID, before time.Time, limit int, opts ...rest.RequestOpt) (*discord.GetThreads, error)
 	GetRoles(guildID snowflake.ID, opts ...rest.RequestOpt) ([]discord.Role, error)
 	GetMessages(channelID, around, before, after snowflake.ID, limit int, opts ...rest.RequestOpt) ([]discord.Message, error)
 }
@@ -64,10 +65,12 @@ type Plugin struct {
 	// tick paces page requests across every recap at once (requestGap).
 	tick <-chan time.Time
 	stop func()
-	// wg is the recaps being written, waited for on Shutdown.
+	// wg is the recaps being written, waited for on Shutdown. Added to only
+	// under mu, and not once closing is set.
 	wg sync.WaitGroup
 
-	mu sync.Mutex
+	mu      sync.Mutex
+	closing bool
 	// writing is the guilds with a recap under way: one at a time, so two
 	// asks never pay for the same window twice.
 	writing map[string]bool
@@ -102,51 +105,55 @@ func (p *Plugin) Start(context.Context) error { return nil }
 
 // Shutdown lets a recap being written finish, so what it cost is booked.
 func (p *Plugin) Shutdown(ctx context.Context) error {
+	p.mu.Lock()
+	p.closing = true
+	p.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		p.wg.Wait()
 		close(done)
 	}()
-	defer func() {
+	select {
+	case <-done:
+		// Only once nothing is reading: a recap still paging would wait on
+		// a stopped ticker until its budget ran out.
 		if p.stop != nil {
 			p.stop()
 		}
-	}()
-	select {
-	case <-done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-// ForgetGuild drops what is held for a guild the bot has left.
-func (p *Plugin) ForgetGuild(guildID string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	delete(p.writing, guildID)
-}
-
 // claim reports whether a recap may be written for guildID now, and if so
-// holds the guild until release.
+// holds the guild, and Shutdown, until release.
 func (p *Plugin) claim(guildID string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.writing[guildID] {
+	if p.closing || p.writing[guildID] {
 		return false
 	}
 	p.writing[guildID] = true
+	p.wg.Add(1)
 	return true
 }
 
 func (p *Plugin) release(guildID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	delete(p.writing, guildID)
+	if p.writing[guildID] {
+		delete(p.writing, guildID)
+		p.wg.Done()
+	}
 }
 
-// Perms is what reading history needs where recaps are on.
+// Perms is what reading history needs where recaps are on, here and in
+// /config.
 func (p *Plugin) Perms(guildID string) discord.Permissions {
+	if !p.gate.PluginEnabled(guildID, p.Name()) {
+		return 0
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cfg, err := p.store.Config(ctx, guildID)

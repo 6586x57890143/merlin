@@ -30,11 +30,11 @@ type outcome struct {
 	cost    float64
 }
 
-// compose reads the window, sifts it, and asks for the recap if anything
+// compose reads the window, as far as whoever reads dest may see it, sifts it, and asks for the recap if anything
 // of substance happened. The cost is in the outcome whatever the error.
-func (p *Plugin) compose(ctx context.Context, guildID string, cfg Config) (outcome, error) {
+func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config) (outcome, error) {
 	now := p.now()
-	rd, err := p.read(ctx, guildID, cfg, now.Add(-longWindow))
+	rd, err := p.read(ctx, guildID, dest, cfg, now.Add(-longWindow))
 	if err != nil {
 		return outcome{}, err
 	}
@@ -71,7 +71,7 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
-	o, err := p.compose(ctx, ix.GuildID, cfg)
+	o, err := p.compose(ctx, ix.GuildID, ix.ChannelID, cfg)
 	run := Run{
 		GuildID: ix.GuildID, ChannelID: ix.ChannelID, CreatedAt: p.now(), WindowHours: int(o.plan.window.Hours()),
 		Tier: o.plan.tier.name, Read: o.read, Kept: o.plan.kept, Sent: o.sent, Highlights: len(o.recap.highlights), Cost: o.cost,
@@ -111,6 +111,9 @@ func (p *Plugin) failed(ix *core.Ix, o outcome, err error) {
 	case errors.As(err, &u) && u.Unavailable():
 		log.Info("recaps: no model", "err", err)
 		msg = "there's no ai budget left for one today, or no key on `/aimod settings`."
+	case errors.Is(err, errNotHere):
+		log.Info("recaps: not here", "channel", ix.ChannelID)
+		msg = "i only post recaps where every member can read them. try a channel everyone can see."
 	case errors.Is(err, errNoAccess):
 		log.Info("recaps: unreadable guild", "err", err)
 		msg = "i can't read this server's channel list and roles, so i can't tell what's public."

@@ -78,7 +78,7 @@ func (p *Plugin) handleShow(ctx context.Context, ix *core.Ix) {
 		ix.RespondWarn("recaps can't read", "discord isn't sending me message content, so there's nothing to recap.")
 		return
 	}
-	if last, ok, err := p.store.Latest(ctx, ix.GuildID); err != nil {
+	if last, ok, err := p.store.Latest(ctx, ix.GuildID, ix.ChannelID); err != nil {
 		ix.RespondErr("could not look up the last recap", err)
 		return
 	} else if ok && p.now().Sub(last.CreatedAt) < time.Duration(cfg.FreshMinutes)*time.Minute {
@@ -95,7 +95,7 @@ func (p *Plugin) handleShow(ctx context.Context, ix *core.Ix) {
 		p.log.Error("recaps: defer", "err", err)
 		return
 	}
-	p.wg.Go(func() { p.post(ix, cfg) })
+	go p.post(ix, cfg)
 }
 
 // handleOptOut sets the caller's own choice and nobody else's.
@@ -151,8 +151,8 @@ func (p *Plugin) panel(ctx context.Context, ix *core.Ix, note string) core.Panel
 	pn.Parts = []discord.ContainerSubComponent{
 		ui.Text(core.Readout(rows)),
 		ui.Switch("Recaps are "+state+"\n-# Anyone can post one with `/recap show`. Only channels every member can read are ever read.", toggle),
-		ui.Text("**Left out**: these channels, and their threads, are never read."),
-		ui.Row(ui.ChannelSelectMany(panelSet+"exempt", "Channels left out", cfg.ExemptChannelIDs, ui.MaxSelectValues, !canSet)),
+		ui.Text("**Left out**: these channels, their threads and the channels in these categories are never read."),
+		ui.Row(exemptPicker(cfg.ExemptChannelIDs, !canSet)),
 		ui.Text("**Fresh for**: asking again sooner shows the last recap, at no cost."),
 		ui.Row(freshPicker(cfg.FreshMinutes, !canSet)),
 		ui.Switch("**Focus**\n-# "+focus, ui.Button("Edit", panelSet+"focus", discord.ButtonStyleSecondary, !canSet)),
@@ -165,7 +165,7 @@ func (p *Plugin) panel(ctx context.Context, ix *core.Ix, note string) core.Panel
 func (p *Plugin) costRows(ctx context.Context, guildID string) ([][2]string, bool) {
 	var rows [][2]string
 	warn := false
-	if last, ok, err := p.store.Latest(ctx, guildID); err != nil {
+	if last, ok, err := p.store.Latest(ctx, guildID, ""); err != nil {
 		rows, warn = append(rows, [2]string{"last recap", "unreadable"}), true
 	} else if ok {
 		rows = append(rows, [2]string{"last recap", fmt.Sprintf("%s, %s, %s", windowName(time.Duration(last.WindowHours)*time.Hour), last.Tier, dollars(last.Cost))},
@@ -183,9 +183,9 @@ func (p *Plugin) costRows(ctx context.Context, guildID string) ([][2]string, boo
 			rows, warn = append(rows, [2]string{s.label, "unreadable"}), true
 			continue
 		}
-		rows = append(rows, [2]string{s.label, fmt.Sprintf("%d recaps, %s", sp.Recaps, dollars(sp.Cost))})
-		if s.label == "30 days" && sp.Recaps > 0 {
-			rows = append(rows, [2]string{"average", dollars(sp.Cost/float64(sp.Recaps)) + " a recap"})
+		rows = append(rows, [2]string{s.label, fmt.Sprintf("%s · %d posted · %d calls", dollars(sp.Cost), sp.Recaps, sp.Calls)})
+		if s.label == "30 days" && sp.Calls > 0 {
+			rows = append(rows, [2]string{"per call", dollars(sp.Cost / float64(sp.Calls))})
 		}
 	}
 	spent, limit, ok := p.engine.Budget(ctx, guildID)
@@ -325,4 +325,12 @@ func onOff(on bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+// exemptPicker offers only what can hold messages, or a category of them.
+func exemptPicker(ids []string, disabled bool) discord.ChannelSelectMenuComponent {
+	s := ui.ChannelSelectMany(panelSet+"exempt", "Channels left out", ids, ui.MaxSelectValues, disabled)
+	s.ChannelTypes = []discord.ChannelType{discord.ChannelTypeGuildText, discord.ChannelTypeGuildNews,
+		discord.ChannelTypeGuildForum, discord.ChannelTypeGuildMedia, discord.ChannelTypeGuildCategory}
+	return s
 }

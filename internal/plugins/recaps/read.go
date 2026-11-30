@@ -26,10 +26,18 @@ const (
 	requestGap = 25 * time.Millisecond
 	// readers is how many channels are read at once.
 	readers = 3
-	// maxMessages and maxPerChannel bound one read. A day busier than this
-	// is recapped from its most recent part, and says so.
-	maxMessages   = 6000
+	// maxMessages bounds one recap to the newest this many of everyone's
+	// messages. Reading stops starting channels once twice that is in hand,
+	// so a server far busier than a recap can cover is not read to the end.
+	maxMessages = 6000
+	// maxPerChannel is people's messages from one channel, and maxPages
+	// the pages read for them, so a channel a bot posts in all day is not
+	// paged to its end for the few people in it.
 	maxPerChannel = 1500
+	maxPages      = 40
+	// archivedPage is how many recently archived threads a channel is
+	// asked for: a thread that went quiet an hour ago may hold the day.
+	archivedPage = 25
 	// readBudget is how long reading may take before the recap is written
 	// from what has arrived.
 	readBudget  = 60 * time.Second
@@ -55,172 +63,232 @@ type message struct {
 type reading struct {
 	messages []message
 	names    map[string]string // channel ID -> name
-	// read is every message seen in the window, before any filtering.
+	// read is every message seen in the window, people's or not, before
+	// any cap or filter.
 	read int
 	// partial is a channel that failed, or a cap that cut the window.
 	partial bool
 }
 
-// errNoAccess is a guild whose channel list or roles could not be read, so
-// nothing can be told public from private.
-var errNoAccess = errors.New("recaps: the channel list or roles could not be read")
+var (
+	// errNoAccess is a guild whose channel list or roles could not be read,
+	// so nothing can be told public from private.
+	errNoAccess = errors.New("recaps: the channel list or roles could not be read")
+	// errNotHere is a channel a recap can't be posted in: one merlin can't
+	// find, or one no ordinary member can read.
+	errNotHere = errors.New("recaps: not a channel every member can read")
+)
 
-// channels is guildID's channels and active threads an ordinary member can
-// read, that are not left out, and that have had a message since from.
-func (p *Plugin) channels(guildID string, cfg Config, from time.Time) ([]discord.GuildChannel, map[string]string, error) {
+// channels is what a recap posted in dest may read: channels and threads an
+// ordinary member can read, that everyone who can see dest can read too,
+// that are not left out, and that have had a message since from. partial is
+// a thread list that could not be read.
+func (p *Plugin) channels(ctx context.Context, guildID, dest string, cfg Config, from time.Time) ([]discord.GuildChannel, map[string]string, bool, error) {
 	gid, err := snowflake.Parse(guildID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	chans, err := p.history.GetGuildChannels(gid)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", errNoAccess, err)
+		return nil, nil, false, fmt.Errorf("%w: %v", errNoAccess, err)
 	}
 	roles, err := p.history.GetRoles(gid)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", errNoAccess, err)
+		return nil, nil, false, fmt.Errorf("%w: %v", errNoAccess, err)
 	}
-	member := core.ID(p.memberRole(guildID))
-	var base discord.Permissions
-	for _, r := range roles {
-		if r.ID == gid || (member != 0 && r.ID == member) {
-			base |= r.Permissions
+	a := newAccess(gid, core.ID(p.memberRole(guildID)), roles)
+	byID := make(map[snowflake.ID]discord.GuildChannel, len(chans))
+	for _, ch := range chans {
+		byID[ch.ID()] = ch
+	}
+	active, aerr := p.history.GetActiveGuildThreads(gid)
+	partial := aerr != nil
+	var threads []discord.GuildThread
+	if active != nil {
+		threads = active.Threads
+	}
+	// Where the recap lands decides who reads it. A thread is seen by whoever
+	// sees its parent, or fewer.
+	target := byID[core.ID(dest)]
+	if target == nil {
+		for _, th := range threads {
+			if th.ID() == core.ID(dest) && th.ParentID() != nil {
+				target = byID[*th.ParentID()]
+			}
 		}
 	}
-	public := map[snowflake.ID]bool{}
+	if target == nil || !a.ordinary(target) {
+		return nil, nil, partial, errNotHere
+	}
+	left := func(ch discord.GuildChannel) bool {
+		id := ch.ID().String()
+		if slices.Contains(cfg.ExemptChannelIDs, id) {
+			return true
+		}
+		// A channel left out takes its threads with it, and a category its
+		// channels.
+		parent := ch.ParentID()
+		return parent != nil && slices.Contains(cfg.ExemptChannelIDs, parent.String())
+	}
+	readable := map[snowflake.ID]bool{}
 	names := map[string]string{}
 	var out []discord.GuildChannel
 	for _, ch := range chans {
-		if slices.Contains(cfg.ExemptChannelIDs, ch.ID().String()) || !seenBy(ch, gid, member, base) {
+		if left(ch) || !a.ordinary(ch) || !a.within(target, ch) || (nsfw(ch) && !nsfw(target)) {
 			continue
 		}
-		public[ch.ID()] = true
-		if t := ch.Type(); t == discord.ChannelTypeGuildText || t == discord.ChannelTypeGuildNews {
+		switch ch.Type() {
+		case discord.ChannelTypeGuildText, discord.ChannelTypeGuildNews:
+			readable[ch.ID()] = true
 			names[ch.ID().String()] = ch.Name()
-			if active(ch, from) {
+			if since(ch, from) {
 				out = append(out, ch)
 			}
+		case discord.ChannelTypeGuildForum, discord.ChannelTypeGuildMedia:
+			readable[ch.ID()] = true
 		}
 	}
-	// A thread is as public as its parent, and a private one never is.
-	if threads, err := p.history.GetActiveGuildThreads(gid); err == nil && threads != nil {
-		for _, th := range threads.Threads {
-			t := th.Type()
-			if (t != discord.ChannelTypeGuildPublicThread && t != discord.ChannelTypeGuildNewsThread) ||
-				th.ParentID() == nil || !public[*th.ParentID()] || slices.Contains(cfg.ExemptChannelIDs, th.ID().String()) {
-				continue
-			}
-			names[th.ID().String()] = th.Name()
-			if active(th, from) {
-				out = append(out, th)
-			}
+	// Threads archived since the window opened, of every channel that can
+	// have them.
+	for _, ch := range chans {
+		if !readable[ch.ID()] {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return out, names, true, nil
+		case <-p.tick:
+		}
+		got, err := p.history.GetPublicArchivedThreads(ch.ID(), time.Time{}, archivedPage)
+		if err != nil {
+			partial = true
+			continue
+		}
+		threads = append(threads, got.Threads...)
+	}
+	seen := map[snowflake.ID]bool{}
+	for _, th := range threads {
+		t := th.Type()
+		// A private thread is never read: its members are not the channel's.
+		if seen[th.ID()] || (t != discord.ChannelTypeGuildPublicThread && t != discord.ChannelTypeGuildNewsThread) ||
+			th.ParentID() == nil || !readable[*th.ParentID()] || left(th) {
+			continue
+		}
+		seen[th.ID()] = true
+		names[th.ID().String()] = th.Name()
+		if since(th, from) {
+			out = append(out, th)
 		}
 	}
-	return out, names, nil
+	// The most recently busy first, so a cut falls on the quiet ones.
+	slices.SortStableFunc(out, func(x, y discord.GuildChannel) int { return cmp.Compare(lastID(y), lastID(x)) })
+	return out, names, partial, nil
 }
 
-// seenBy is whether an ordinary member can read ch's history: @everyone's
-// permissions and the member role's, then the channel's overwrites for each.
-// Unsure is no, because whatever is read here is posted for everyone.
-func seenBy(ch discord.GuildChannel, everyone, member snowflake.ID, base discord.Permissions) bool {
-	if ch == nil {
-		return false
-	}
-	perms := base
-	ows := ch.PermissionOverwrites()
-	if ow, ok := ows.Role(everyone); ok {
-		perms = perms&^ow.Deny | ow.Allow
-	}
-	if member != 0 {
-		if ow, ok := ows.Role(member); ok {
-			perms = perms&^ow.Deny | ow.Allow
-		}
-	}
-	const need = discord.PermissionViewChannel | discord.PermissionReadMessageHistory
-	return perms&need == need
+func nsfw(ch discord.GuildChannel) bool {
+	n, ok := ch.(interface{ NSFW() bool })
+	return ok && n.NSFW()
 }
 
-// active is whether ch has had a message since from, which saves a request
+func lastID(ch discord.GuildChannel) snowflake.ID {
+	if mc, ok := ch.(discord.MessageChannel); ok && mc.LastMessageID() != nil {
+		return *mc.LastMessageID()
+	}
+	return 0
+}
+
+// since is whether ch has had a message since from, which saves a request
 // for every quiet channel.
-func active(ch discord.GuildChannel, from time.Time) bool {
-	mc, ok := ch.(discord.MessageChannel)
-	if !ok || mc.LastMessageID() == nil {
-		return false
-	}
-	return !mc.LastMessageID().Time().Before(from)
+func since(ch discord.GuildChannel, from time.Time) bool {
+	id := lastID(ch)
+	return id != 0 && !id.Time().Before(from)
 }
 
-// read is every message since from in the channels a recap may read.
-func (p *Plugin) read(ctx context.Context, guildID string, cfg Config, from time.Time) (reading, error) {
-	chans, names, err := p.channels(guildID, cfg, from)
+// read is every message since from in the channels a recap posted in dest
+// may read, the newest maxMessages of them.
+func (p *Plugin) read(ctx context.Context, guildID, dest string, cfg Config, from time.Time) (reading, error) {
+	ctx, cancel := context.WithTimeout(ctx, readBudget)
+	defer cancel()
+	chans, names, partial, err := p.channels(ctx, guildID, dest, cfg, from)
 	if err != nil {
 		return reading{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, readBudget)
-	defer cancel()
-	r := reading{names: names}
+	r := reading{names: names, partial: partial}
 	var mu sync.Mutex
 	work := make(chan discord.GuildChannel)
 	var wg sync.WaitGroup
 	for range readers {
 		wg.Go(func() {
 			for ch := range work {
-				got, full, err := p.readChannel(ctx, ch.ID(), from)
+				got, seen, full, err := p.readChannel(ctx, ch.ID(), from)
 				mu.Lock()
-				if err != nil || !full {
-					r.partial = true
-				}
+				r.read += seen
+				r.partial = r.partial || err != nil || !full
+				r.messages = append(r.messages, got...)
+				mu.Unlock()
 				if err != nil {
 					p.log.Info("recaps: channel not read", "guild", guildID, "channel", ch.ID(), "err", err)
 				}
-				for _, m := range got {
-					if len(r.messages) >= maxMessages {
-						r.partial = true
-						break
-					}
-					r.messages = append(r.messages, m)
-				}
-				mu.Unlock()
 			}
 		})
 	}
+feed:
 	for _, ch := range chans {
+		mu.Lock()
+		enough := len(r.messages) >= 2*maxMessages
+		mu.Unlock()
+		if enough {
+			r.partial = true
+			break
+		}
 		select {
 		case work <- ch:
 		case <-ctx.Done():
+			break feed
 		}
 	}
 	close(work)
 	wg.Wait()
-	r.read = len(r.messages)
-	if r.read >= maxMessages {
+	if ctx.Err() != nil {
 		r.partial = true
+	}
+	if len(r.messages) > maxMessages {
+		slices.SortFunc(r.messages, func(x, y message) int { return y.at.Compare(x.at) })
+		r.messages, r.partial = r.messages[:maxMessages], true
 	}
 	return r, nil
 }
 
-// readChannel pages back from now to from, newest first, and reports whether
-// it got all the way there.
-func (p *Plugin) readChannel(ctx context.Context, channelID snowflake.ID, from time.Time) ([]message, bool, error) {
+// readChannel pages back from now to from, newest first: people's messages,
+// how many messages it saw of anyone's, and whether it got all the way.
+func (p *Plugin) readChannel(ctx context.Context, channelID snowflake.ID, from time.Time) ([]message, int, bool, error) {
 	var out []message
 	var before snowflake.ID
-	for len(out) < maxPerChannel {
+	seen := 0
+	for range maxPages {
+		if len(out) >= maxPerChannel {
+			break
+		}
 		page, err := p.page(ctx, channelID, before)
 		if err != nil {
-			return out, false, err
+			return out, seen, false, err
 		}
 		for _, m := range page {
 			if m.CreatedAt.Before(from) {
-				return out, true, nil
+				return out, seen, true, nil
 			}
-			out = append(out, toMessage(m))
+			seen++
+			// What isn't a person speaking costs nothing to keep out.
+			if msg := toMessage(m); msg.authorID != "" {
+				out = append(out, msg)
+			}
 		}
 		if len(page) < pageSize {
-			return out, true, nil
+			return out, seen, true, nil
 		}
 		before = page[len(page)-1].ID
 	}
-	return out, false, nil
+	return out, seen, false, nil
 }
 
 // page is one page, waiting for a request slot first and asking again after
@@ -272,7 +340,7 @@ func toMessage(m discord.Message) message {
 	if m.MessageReference != nil && m.MessageReference.MessageID != nil && m.Type == discord.MessageTypeReply {
 		out.replyTo = m.MessageReference.MessageID.String()
 	}
-	// What can't be told apart from a person, or isn't one, is never read.
+	// What isn't a person speaking, or can't be told from one, is never read.
 	if m.Author.Bot || m.Author.System || m.WebhookID != nil || m.Author.ID == 0 ||
 		(m.Type != discord.MessageTypeDefault && m.Type != discord.MessageTypeReply) ||
 		len(m.MessageSnapshots) > 0 {

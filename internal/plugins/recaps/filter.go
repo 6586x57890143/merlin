@@ -33,7 +33,7 @@ var filler = map[string]bool{
 	"sup": true, "bye": true, "cya": true, "wb": true, "welcome": true, "nice": true, "cool": true, "wow": true, "omg": true,
 	"bruh": true, "damn": true, "rip": true, "w": true, "l": true, "f": true, "oof": true, "ikr": true, "idk": true, "imo": true,
 	"wait": true, "what": true, "huh": true, "hm": true, "hmm": true, "oh": true, "ah": true, "lmk": true, "brb": true,
-	"good": true, "morning": true, "night": true, "u": true, "too": true, "me": true, "this": true, "it": true, "is": true,
+	"good": true, "morning": true, "night": true, "everyone": true, "all": true, "guys": true, "yall": true, "u": true, "too": true, "me": true, "this": true, "it": true, "is": true,
 }
 
 // words is the letter words in text, lowercased, with links, emoji and
@@ -45,30 +45,35 @@ func words(text string) []string {
 	})
 }
 
-// onlyFiller is whether every word is filler, after squashing "lolll" and
-// "hahahaha" back to their words.
+// onlyFiller is whether every word is filler, as typed or squashed back to
+// its word ("goood", "lolll", "hahahaha").
 func onlyFiller(ws []string) bool {
 	for _, w := range ws {
-		if !filler[squash(w)] {
+		if !filler[w] && !filler[squash(w, 2)] && !filler[squash(w, 1)] {
 			return false
 		}
 	}
 	return true
 }
 
-// squash collapses a run of one letter to one ("sooo" to "so") and a
-// laugh of any length to "haha".
-func squash(w string) string {
+// squash collapses a run of one letter to at most n ("sooo" to "so" at 1,
+// "goood" to "good" at 2) and a laugh of any length to "haha".
+func squash(w string, n int) string {
 	if strings.Count(w, "ha") >= 2 && strings.Trim(w, "ha") == "" {
 		return "haha"
 	}
 	var b strings.Builder
 	var last rune
+	run := 0
 	for _, r := range w {
-		if r != last {
+		if r == last {
+			run++
+		} else {
+			last, run = r, 1
+		}
+		if run <= n {
 			b.WriteRune(r)
 		}
-		last = r
 	}
 	return b.String()
 }

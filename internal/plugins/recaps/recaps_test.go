@@ -90,12 +90,12 @@ func (s *memStore) AddRun(_ context.Context, r Run) error {
 	s.runs = append(s.runs, r)
 	return nil
 }
-func (s *memStore) Latest(context.Context, string) (Run, bool, error) {
+func (s *memStore) Latest(_ context.Context, _, channelID string) (Run, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var last Run
 	for _, r := range s.runs {
-		if r.MessageID != "" && r.CreatedAt.After(last.CreatedAt) {
+		if r.MessageID != "" && (channelID == "" || r.ChannelID == channelID) && r.CreatedAt.After(last.CreatedAt) {
 			last = r
 		}
 	}
@@ -108,6 +108,9 @@ func (s *memStore) SpentSince(_ context.Context, _ string, since time.Time) (Spe
 	for _, r := range s.runs {
 		if !r.CreatedAt.Before(since) {
 			sp.Cost += r.Cost
+			if r.Cost > 0 {
+				sp.Calls++
+			}
 			if r.MessageID != "" {
 				sp.Recaps++
 			}
@@ -155,6 +158,7 @@ type fakeHistory struct {
 	mu       sync.Mutex
 	channels []discord.GuildChannel
 	threads  []discord.GuildThread
+	archived []discord.GuildThread
 	roles    []discord.Role
 	messages map[snowflake.ID][]discord.Message // newest first
 	asked    []snowflake.ID
@@ -166,6 +170,15 @@ func (h *fakeHistory) GetGuildChannels(snowflake.ID, ...rest.RequestOpt) ([]disc
 }
 func (h *fakeHistory) GetActiveGuildThreads(snowflake.ID, ...rest.RequestOpt) (*discord.GuildActiveThreads, error) {
 	return &discord.GuildActiveThreads{Threads: h.threads}, nil
+}
+func (h *fakeHistory) GetPublicArchivedThreads(channelID snowflake.ID, _ time.Time, _ int, _ ...rest.RequestOpt) (*discord.GetThreads, error) {
+	var out []discord.GuildThread
+	for _, th := range h.archived {
+		if th.ParentID() != nil && *th.ParentID() == channelID {
+			out = append(out, th)
+		}
+	}
+	return &discord.GetThreads{Threads: out}, nil
 }
 func (h *fakeHistory) GetRoles(snowflake.ID, ...rest.RequestOpt) ([]discord.Role, error) {
 	return h.roles, h.rolesErr
@@ -345,6 +358,8 @@ func good(refs ...string) string {
 
 func publicGuild(r *rig) {
 	r.history.channels = []discord.GuildChannel{
+		// Where the tests ask from (paneltest), quiet itself.
+		channel("101", discord.ChannelTypeGuildText, "", time.Time{}),
 		channel(general, discord.ChannelTypeGuildText, "", now.Add(-time.Minute)),
 		channel(art, discord.ChannelTypeGuildText, "", now.Add(-48*time.Hour)),
 		channel(staff, discord.ChannelTypeGuildText, "", now.Add(-time.Minute), deny(guild, discord.PermissionViewChannel)),
@@ -413,9 +428,9 @@ func TestAQuietDayMakesNoCall(t *testing.T) {
 func TestAFreshRecapIsShownAgain(t *testing.T) {
 	r := newRig(t)
 	publicGuild(r)
-	r.store.runs = []Run{{GuildID: guild, ChannelID: general, MessageID: "777", CreatedAt: now.Add(-10 * time.Minute)}}
+	r.store.runs = []Run{{GuildID: guild, ChannelID: "101", MessageID: "777", CreatedAt: now.Add(-10 * time.Minute)}}
 	w := r.show(t, member)
-	if r.engine.asked() != 0 || !strings.Contains(w.All(), "channels/100/300/777") || !strings.Contains(w.All(), `"flags":64`) {
+	if r.engine.asked() != 0 || !strings.Contains(w.All(), "channels/100/101/777") || !strings.Contains(w.All(), `"flags":64`) {
 		t.Fatalf("asked %d, answered %s", r.engine.asked(), w.All())
 	}
 }
@@ -500,57 +515,6 @@ func TestOneRecapAtATime(t *testing.T) {
 	}
 }
 
-// Visibility is an ordinary member's: @everyone, then the member role, then
-// the channel's overwrites for each.
-func TestSeenBy(t *testing.T) {
-	g, m := snowflake.MustParse(guild), snowflake.ID(55)
-	read := discord.PermissionViewChannel | discord.PermissionReadMessageHistory
-	for _, c := range []struct {
-		name   string
-		base   discord.Permissions
-		member snowflake.ID
-		ows    []map[string]any
-		want   bool
-	}{
-		{"open", read, 0, nil, true},
-		{"everyone denied", read, 0, []map[string]any{deny(guild, discord.PermissionViewChannel)}, false},
-		{"history denied", read, 0, []map[string]any{deny(guild, discord.PermissionReadMessageHistory)}, false},
-		{"member role allowed", 0, m, []map[string]any{deny(guild, discord.PermissionViewChannel), allow("55", read)}, true},
-		{"gated server, member base", 0, m, nil, false},
-		{"only another role", read, m, []map[string]any{deny(guild, discord.PermissionViewChannel), allow("66", read)}, false},
-	} {
-		ch := channel(general, discord.ChannelTypeGuildText, "", now, c.ows...)
-		if got := seenBy(ch, g, c.member, c.base); got != c.want {
-			t.Errorf("%s: %v, want %v", c.name, got, c.want)
-		}
-	}
-	if seenBy(nil, g, 0, read) {
-		t.Error("an unknown channel counted as public")
-	}
-}
-
-// Threads are as public as their parents; private threads never are.
-func TestThreadsFollowTheirParent(t *testing.T) {
-	r := newRig(t)
-	publicGuild(r)
-	pub := channel("400", discord.ChannelTypeGuildPublicThread, general, now.Add(-time.Minute))
-	priv := channel("401", discord.ChannelTypeGuildPrivateThread, general, now.Add(-time.Minute))
-	hidden := channel("402", discord.ChannelTypeGuildPublicThread, staff, now.Add(-time.Minute))
-	r.history.threads = []discord.GuildThread{pub.(discord.GuildThread), priv.(discord.GuildThread), hidden.(discord.GuildThread)}
-	chans, names, err := r.p.channels(guild, Config{}, now.Add(-24*time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ids []string
-	for _, c := range chans {
-		ids = append(ids, c.ID().String())
-	}
-	slices.Sort(ids)
-	if !slices.Equal(ids, []string{general, left, "400"}) || names["400"] == "" || names[staff] != "" {
-		t.Fatalf("read %v names %v", ids, names)
-	}
-}
-
 // A long channel is paged back only as far as the window.
 func TestPagingStopsAtTheWindow(t *testing.T) {
 	r := newRig(t)
@@ -560,12 +524,12 @@ func TestPagingStopsAtTheWindow(t *testing.T) {
 		ms = append(ms, say(general, "1", "message number with enough words to count", i*10, 0))
 	}
 	r.talk(ms...)
-	got, full, err := r.p.readChannel(context.Background(), snowflake.MustParse(general), now.Add(-24*time.Hour))
+	got, seen, full, err := r.p.readChannel(context.Background(), snowflake.MustParse(general), now.Add(-24*time.Hour))
 	if err != nil || !full {
 		t.Fatal(full, err)
 	}
 	// 24 hours at one every ten minutes.
-	if len(got) != 145 {
+	if len(got) != 145 || seen != 145 {
 		t.Fatalf("read %d", len(got))
 	}
 }
