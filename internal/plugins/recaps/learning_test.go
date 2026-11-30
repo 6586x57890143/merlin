@@ -44,11 +44,9 @@ func (s *memStore) Vote(_ context.Context, _, messageID, userID string, useful *
 	if useful != nil {
 		v.useful = useful
 	}
-	if noise != nil {
-		for _, n := range noise {
-			if !slices.Contains(v.noise, n) {
-				v.noise = append(v.noise, n)
-			}
+	for _, n := range noise {
+		if !slices.Contains(v.noise, n) {
+			v.noise = append(v.noise, n)
 		}
 	}
 	s.votes[messageID][userID] = v
