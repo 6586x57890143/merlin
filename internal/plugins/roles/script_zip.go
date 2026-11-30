@@ -265,7 +265,12 @@ func (z *zipState) unclaimShow(guildID string) {
 // zipRoles is a guild's bag: merlin's copy of its ziploc role. A deleted
 // bag keeps its ID here until everyone in it is out (emptyBag), so their
 // rows still read as zips meanwhile.
-type zipRoles struct{ copy string }
+type zipRoles struct {
+	copy string
+	// unknown is set when the config couldn't be read: a caller about to
+	// act on the answer (an automatic jail or release) must not guess.
+	unknown bool
+}
 
 func (r zipRoles) holds(marker string) bool {
 	return marker != "" && marker == r.copy
@@ -297,7 +302,7 @@ func (p *Plugin) zipBags(guildID string) zipRoles {
 		return r
 	}
 	if p.zip.recentlyFailed(guildID, p.now()) {
-		return zipRoles{}
+		return zipRoles{unknown: true}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), stateWriteTimeout)
 	defer cancel()
@@ -305,11 +310,11 @@ func (p *Plugin) zipBags(guildID string) zipRoles {
 	if err != nil {
 		p.log.Error("roles: zip: read config", "guild", guildID, "err", err)
 		p.zip.failed(guildID, p.now())
-		return zipRoles{}
+		return zipRoles{unknown: true}
 	}
 	// Only if nothing newer got there first: a sync that made a new bag
 	// while this read was in flight has the fresher answer.
-	return p.zip.setIfAbsent(guildID, zipRoles{cfg.CopyRoleID})
+	return p.zip.setIfAbsent(guildID, zipRoles{copy: cfg.CopyRoleID})
 }
 
 // zipReadBackoff is how long a failed config read is not retried, so a
@@ -357,7 +362,17 @@ func (p *Plugin) loadZip(guildID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), stateWriteTimeout)
 	defer cancel()
 	p.zipBags(guildID)
-	p.reconcileRezip(guildID, p.scriptOn(ctx, guildID, scriptZip))
+	if p.scripts == nil {
+		return
+	}
+	on, err := p.scripts.Enabled(ctx, guildID, scriptZip)
+	if err != nil {
+		// A failed lookup leaves the job as it is (rotation's rule): reading
+		// it as off would drop this week's rezippening until a reconnect.
+		p.log.Error("roles: zip: read the switch, leaving the job as it is", "guild", guildID, "err", err)
+		return
+	}
+	p.reconcileRezip(guildID, on)
 }
 
 // reconcileRezip registers the rezippening where the script is on and
@@ -426,10 +441,9 @@ func (p *Plugin) accessRole(guildID string) string {
 // syncZipCopy returns merlin's copy of the guild's bag, making it from the
 // source role when it does not exist, and copies the source's overwrite on
 // every channel onto it when mirror is set (always, for a new copy).
-// A copy that was deleted is made again and every member in the old one
-// is moved into the new one: Discord took the old role off them, and a
-// member left holding neither their roles nor a bag has nowhere to run
-// /unzip from.
+// A copy that was deleted is replaced only once everyone recorded in it
+// has been let out (emptyBag): nobody is ever moved from one bag to
+// another, which is where the races were.
 func (p *Plugin) syncZipCopy(ctx context.Context, guildID string, mirror bool) (copyID string, err error) {
 	if p.zips == nil {
 		return "", errors.New("the zip script isn't wired in this deployment")
@@ -471,8 +485,12 @@ func (p *Plugin) syncZipCopy(ctx context.Context, guildID string, mirror bool) (
 		// The bag was deleted. Everyone still in it goes free first, and no
 		// new bag is made until it is empty, so nobody is ever moved from
 		// one bag to another.
-		if left, err := p.emptyBag(ctx, guildID, cfg.CopyRoleID); err != nil || left > 0 {
-			return "", fmt.Errorf("the deleted bag still holds %d member(s) being let out (%v); try again shortly", left, err)
+		left, err := p.emptyBag(ctx, guildID, cfg.CopyRoleID)
+		switch {
+		case err != nil:
+			return "", fmt.Errorf("couldn't let everyone out of the deleted bag yet: %w", err)
+		case left > 0:
+			return "", fmt.Errorf("the deleted bag still holds %d member(s) being let out; try again shortly", left)
 		}
 	}
 	if cp == nil {
@@ -499,7 +517,7 @@ func (p *Plugin) syncZipCopy(ctx context.Context, guildID string, mirror bool) (
 			fmt.Sprintf("copy=%s source=%s", core.MentionRole(made.ID.String()), core.MentionRole(src.ID.String())))
 		cp, mirror = made, true
 	}
-	p.zip.set(guildID, zipRoles{cp.ID.String()})
+	p.zip.set(guildID, zipRoles{copy: cp.ID.String()})
 	if mirror {
 		// Keep the copy in step with the role it copies, which may have been
 		// edited or swapped for another on the panel since it was made.
@@ -703,16 +721,6 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 	if access == "" {
 		return p.rezipSkip(ctx, guildID, "no member role is set, so there is nobody to bag: set it on `/roles settings`")
 	}
-	copyID, err := p.syncZipCopy(ctx, guildID, true)
-	if copyID == "" {
-		return p.rezipSkip(ctx, guildID, fmt.Sprintf("the bag isn't ready: %v", err))
-	}
-	if err != nil {
-		// Some channel did not take the copy's overwrite. The bag still
-		// works everywhere else, so the week goes ahead; it is retried next
-		// week and on the panel.
-		p.log.Error("roles: zip: mirror before rezippening", "guild", guildID, "err", err)
-	}
 	since := now.AddDate(0, 0, -cfg.InactiveDays)
 	active, counting, err := p.activity.Active(ctx, guildID, since)
 	if err != nil {
@@ -731,7 +739,7 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 	if err != nil {
 		return err
 	}
-	skip, unseen, err := p.zipSpared(guildID)
+	skip, unseen, err := p.zipSpared(guildID, cfg.SourceRoleID)
 	if err != nil {
 		return fmt.Errorf("roles: zip: read roles and channels: %w", err)
 	}
@@ -741,6 +749,22 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 	}
 	if !complete {
 		return p.rezipSkip(ctx, guildID, "the member list couldn't be read to the end, so who is quiet isn't known")
+	}
+	// Only now, with somebody to bag, is the bag made or brought up to
+	// date: a week that skips touches nothing.
+	copyID := ""
+	if len(quiet) > 0 {
+		var err error
+		copyID, err = p.syncZipCopy(ctx, guildID, true)
+		if copyID == "" {
+			return p.rezipSkip(ctx, guildID, fmt.Sprintf("the bag isn't ready: %v", err))
+		}
+		if err != nil {
+			// Some channel did not take the copy's overwrite. The bag still
+			// works everywhere else, so the week goes ahead; it is retried
+			// next week and on the panel.
+			p.log.Error("roles: zip: mirror before rezippening", "guild", guildID, "err", err)
+		}
 	}
 	capped := len(quiet) > maxZipPerRun
 	if capped {
@@ -832,7 +856,10 @@ const zipStaffPerms = discord.PermissionAdministrator | discord.PermissionManage
 // only sends merlin the messages it can read, so a member who talks only
 // where merlin can't look reads as silent; their quiet can't be vouched
 // for. unseen counts the members spared for that second reason.
-func (p *Plugin) zipSpared(guildID string) (spared func(userID string, held []string) bool, unseen func() int, err error) {
+//
+// Anyone in staff's own bag (sourceRoleID) is spared too: they are bagged
+// already, by a decision /unzip must never undo.
+func (p *Plugin) zipSpared(guildID, sourceRoleID string) (spared func(userID string, held []string) bool, unseen func() int, err error) {
 	ops := p.ops(guildID)
 	list, err := ops.GetRoles(core.ID(guildID))
 	if err != nil {
@@ -856,6 +883,9 @@ func (p *Plugin) zipSpared(guildID string) (spared func(userID string, held []st
 	}
 	for _, id := range p.jailChannelConfig.ModRoleIDs(guildID) {
 		staff[id] = true
+	}
+	if sourceRoleID != "" {
+		staff[sourceRoleID] = true
 	}
 	var hidden []discord.GuildChannel
 	for _, ch := range channels {
@@ -1081,11 +1111,6 @@ func (p *Plugin) handleUnzip(ctx context.Context, ix *core.Ix) {
 		_ = ix.FollowUpErr("Couldn't unzip", err)
 		return
 	}
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stateWriteTimeout)
-	defer cancel()
-	if err := p.zips.MarkUnzipped(writeCtx, g, u, p.now()); err != nil {
-		p.log.Error("roles: zip: record unzip", "guild", g, "user", u, "err", err)
-	}
 	say(core.ColorSuccess, "Unzipped", voice.KeyZipUnzipped)
 }
 
@@ -1238,7 +1263,7 @@ func (p *Plugin) zipParts(ctx context.Context, guildID string, canSet bool) []di
 		case counting.IsZero():
 			rows = append(rows, [2]string{"Activity", "statistics is off here, so nobody is bagged"})
 		case counting.After(since):
-			rows = append(rows, [2]string{"Activity", fmt.Sprintf("counted since <t:%d:R>; bagging starts once that covers %d days", counting.Unix(), cfg.InactiveDays)})
+			rows = append(rows, [2]string{"Activity", fmt.Sprintf("counted since <t:%d:R>; bagging starts once that covers %d days, which needs statistics to keep at least that much history", counting.Unix(), cfg.InactiveDays)})
 		default:
 			rows = append(rows, [2]string{"Activity", "counted by statistics"})
 		}

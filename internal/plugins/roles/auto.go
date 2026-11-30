@@ -52,6 +52,9 @@ func (p *Plugin) ReleaseAutomatic(ctx context.Context, guildID, userID, reason s
 	if !ok {
 		return nil
 	}
+	if p.zipBags(guildID).unknown {
+		return errZipUnknown
+	}
 	if p.sentenceFor(guildID, rec.JailRoleID) == zipSentence {
 		// Never an automatic caller's to end: a mod's /zip is the mod's, and
 		// a rezippening bag the member's own (/unzip).
@@ -74,6 +77,10 @@ const zipRetries = 5
 func (p *Plugin) JailAutomatic(ctx context.Context, guildID, userID string, duration time.Duration, reason string, targetConsented bool) error {
 	return p.jailAutomatic(ctx, guildID, userID, duration, reason, targetConsented, zipRetries)
 }
+
+// errZipUnknown is an automatic jail or release refusing to guess while the
+// zip script's config can't be read: a zip would read as a jail.
+var errZipUnknown = errors.New("roles: the zip script's state can't be read right now; try again")
 
 // errHandZipped is JailAutomatic declining a member a mod bagged by hand.
 var errHandZipped = errors.New("roles: a mod's /zip holds this member; nothing automatic is added")
@@ -143,6 +150,11 @@ func (p *Plugin) retryAutomatic(ctx context.Context, guildID, userID string, dur
 }
 
 func (p *Plugin) jailAutomatic(ctx context.Context, guildID, userID string, duration time.Duration, reason string, targetConsented bool, retries int) error {
+	if p.zipBags(guildID).unknown {
+		// A zip would read as an indefinite jail and the sanction be dropped
+		// as "nothing to add" while reported as landed.
+		return errZipUnknown
+	}
 	if duration <= 0 {
 		return errors.New("roles: automatic jail needs a positive duration")
 	}

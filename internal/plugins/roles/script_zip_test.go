@@ -1248,3 +1248,79 @@ func waitFor(t *testing.T, ok func() bool) {
 	}
 	t.Fatal("timed out")
 }
+
+// TestUnreadableSwitchKeepsTheJob: a failed read at connect leaves the
+// rezippening registered rather than dropping the week.
+func TestUnreadableSwitchKeepsTheJob(t *testing.T) {
+	p, _, _, _, _, _, _, scripts := zipFixture(t)
+	p.reconcileRezip(zg, true)
+	scripts.err = errors.New("db blip")
+	p.loadZip(zg)
+	if !p.sched.(*fakeScheduler).registered[scheduler.JobKey(zg, rezipJob)] {
+		t.Fatal("the job must survive an unreadable switch")
+	}
+}
+
+// TestStaffBagIsNotRebagged: somebody in staff's own bag is bagged
+// already, by a decision /unzip must never undo.
+func TestStaffBagIsNotRebagged(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	_ = zs.SetZipSource(context.Background(), zg, ziploc)
+	ops.setMemberJoined(zg, "7000140", []string{human, ziploc}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := store.GetJail(context.Background(), zg, "7000140"); ok {
+		t.Fatal("a member in staff's bag must not be bagged again")
+	}
+}
+
+// TestAnyReleaseIsAFreshStart: a mod letting a rezippened member out counts
+// like /unzip, or next week would bag them for the quiet the bag imposed.
+func TestAnyReleaseIsAFreshStart(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, _ := store.GetJail(context.Background(), zg, "7000140")
+	if err := p.releaseJail(context.Background(), zg, "7000140", rec, "7000101"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := zs.UnzippedSince(context.Background(), zg, rezipNow.Add(-time.Minute)); !got["7000140"] {
+		t.Fatal("a mod's release should count as unzipping")
+	}
+}
+
+// TestAutomaticPathsRefuseToGuess: while the zip config can't be read, an
+// automatic jail or release says so instead of treating a zip as a jail.
+func TestAutomaticPathsRefuseToGuess(t *testing.T) {
+	p, ops, _, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	p.zip.forget(zg)
+	zs.err = errors.New("timeout")
+	if err := p.JailAutomatic(context.Background(), zg, "7000140", time.Hour, "spam", false); !errors.Is(err, errZipUnknown) {
+		t.Fatalf("jail: %v", err)
+	}
+	if err := p.ReleaseAutomatic(context.Background(), zg, "7000140", "undo"); !errors.Is(err, errZipUnknown) {
+		t.Fatalf("release: %v", err)
+	}
+}
+
+// TestSkippedWeekTouchesNothing: no bag is made or mirrored for a run that
+// bags nobody.
+func TestSkippedWeekTouchesNothing(t *testing.T) {
+	p, ops, _, _, _, zs, act, _ := zipFixture(t)
+	act.counting = time.Time{}
+	before, writes := len(ops.roles[zg]), ops.permSetCalls
+	_ = p.rezip(context.Background(), zg)
+	if len(ops.roles[zg]) != before || ops.permSetCalls != writes {
+		t.Fatal("a skipped week made or mirrored a bag")
+	}
+	if c, _ := zs.ZipConfig(context.Background(), zg); c.CopyRoleID != "" {
+		t.Fatalf("bag recorded: %+v", c)
+	}
+}

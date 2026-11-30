@@ -171,6 +171,7 @@ var actions = map[string]meta{
 	"roles.rezippened":              {title: "The rezippening", color: core.ColorInfo},
 	"roles.rezip_skipped":           {title: "Rezippening skipped", color: core.ColorWarning},
 	"roles.zip_copy_made":           {title: "Zip: bag made", color: core.ColorWarning},
+	"roles.zip_bag_emptied":         {title: "Zip: deleted bag emptied", color: core.ColorWarning},
 	"rotation.remove":               {title: "Channel rotation removed", color: core.ColorWarning},
 	"config.admin_removed":          {title: "Admin removed", color: core.ColorWarning},
 	"config.mod_role_removed":       {title: "Mod role removed", color: core.ColorWarning},

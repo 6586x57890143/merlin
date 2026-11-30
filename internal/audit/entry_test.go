@@ -52,6 +52,7 @@ var callSites = []struct{ action, old, new string }{
 	{"roles.rezippened", "", "zipped=12 failed=1 quiet_days=7 bag=<@&501> capped_at=300"},
 	{"roles.rezip_skipped", "", `reason="statistics saw nobody at all in the window"`},
 	{"roles.zip_copy_made", "", "copy=<@&502> source=<@&501>"},
+	{"roles.zip_bag_emptied", "", "freed=40 left=2 bag=<@&502>"},
 	{"nodot", "", ""},
 	{"roles.jail_reapplied", "", `user=<@1001> release_at=2026-10-17T14:00:00Z unmanageable_roles=[<@&501>] reason="joined while a sentence was in force"`},
 	{"roles.jail_bulk", "", `role=<@&7> duration=2h reason="raid" jailed=3 protected=1 users=[<@1> <@2> <@3>]`},

@@ -922,6 +922,13 @@ func (p *Plugin) releaseJailGuarded(ctx context.Context, guildID, userID string,
 	}
 	if sn == zipSentence {
 		// Out of the bag: never on the rapsheet, never a DM (script_zip.go).
+		// Whoever let them out, it counts as a fresh start, or the next
+		// rezippening would bag them again for the quiet the bag imposed.
+		if p.zips != nil {
+			if err := p.zips.MarkUnzipped(delCtx, guildID, userID, p.now()); err != nil {
+				p.log.Error("roles: zip: record unzip", "guild", guildID, "user", userID, "err", err)
+			}
+		}
 		return nil
 	}
 	p.publishReleased(ctx, guildID, userID, actor)
