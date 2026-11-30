@@ -14,9 +14,12 @@ import (
 type ZipConfig struct {
 	SourceRoleID string
 	CopyRoleID   string
-	InactiveDays int
-	LastRunAt    *time.Time
-	LastZipped   int
+	// PrevCopyRoleID is a bag that was replaced while rows may still name
+	// it; cleared once they have all moved to CopyRoleID.
+	PrevCopyRoleID string
+	InactiveDays   int
+	LastRunAt      *time.Time
+	LastZipped     int
 }
 
 // ZipStore is the zip script's own persistence, separate from Store so
@@ -25,7 +28,9 @@ type ZipStore interface {
 	// ZipConfig is the guild's settings, defaults when none are stored.
 	ZipConfig(ctx context.Context, guildID string) (ZipConfig, error)
 	SetZipSource(ctx context.Context, guildID, roleID string) error
-	SetZipCopy(ctx context.Context, guildID, roleID string) error
+	// SetZipCopy names the bag and the retired bag (prev, "" for none) in
+	// one write.
+	SetZipCopy(ctx context.Context, guildID, roleID, prev string) error
 	SetZipDays(ctx context.Context, guildID string, days int) error
 	// FinishRezip records a rezippening that bagged zipped members.
 	FinishRezip(ctx context.Context, guildID string, at time.Time, zipped int) error
@@ -51,8 +56,8 @@ func NewPostgresZipStore(pool *pgxpool.Pool) ZipStore { return &pgZipStore{pool:
 
 func (s *pgZipStore) ZipConfig(ctx context.Context, guildID string) (ZipConfig, error) {
 	c := ZipConfig{InactiveDays: defaultInactiveDays}
-	err := s.pool.QueryRow(ctx, `SELECT source_role_id, copy_role_id, inactive_days, last_run_at, last_zipped FROM roles_zip_config WHERE guild_id = $1`, guildID).
-		Scan(&c.SourceRoleID, &c.CopyRoleID, &c.InactiveDays, &c.LastRunAt, &c.LastZipped)
+	err := s.pool.QueryRow(ctx, `SELECT source_role_id, copy_role_id, prev_copy_role_id, inactive_days, last_run_at, last_zipped FROM roles_zip_config WHERE guild_id = $1`, guildID).
+		Scan(&c.SourceRoleID, &c.CopyRoleID, &c.PrevCopyRoleID, &c.InactiveDays, &c.LastRunAt, &c.LastZipped)
 	if err != nil && err != pgx.ErrNoRows {
 		return c, fmt.Errorf("roles store: read zip config: %w", err)
 	}
@@ -72,8 +77,12 @@ func (s *pgZipStore) SetZipSource(ctx context.Context, guildID, roleID string) e
 	return s.set(ctx, guildID, "source_role_id", roleID)
 }
 
-func (s *pgZipStore) SetZipCopy(ctx context.Context, guildID, roleID string) error {
-	return s.set(ctx, guildID, "copy_role_id", roleID)
+func (s *pgZipStore) SetZipCopy(ctx context.Context, guildID, roleID, prev string) error {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO roles_zip_config (guild_id, copy_role_id, prev_copy_role_id) VALUES ($1, $2, $3)
+		ON CONFLICT (guild_id) DO UPDATE SET copy_role_id = $2, prev_copy_role_id = $3`, guildID, roleID, prev); err != nil {
+		return fmt.Errorf("roles store: set zip copy: %w", err)
+	}
+	return nil
 }
 
 func (s *pgZipStore) SetZipDays(ctx context.Context, guildID string, days int) error {

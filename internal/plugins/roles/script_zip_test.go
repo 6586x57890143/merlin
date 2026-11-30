@@ -62,8 +62,8 @@ func (f *fakeZipStore) update(g string, fn func(*ZipConfig)) error {
 func (f *fakeZipStore) SetZipSource(_ context.Context, g, id string) error {
 	return f.update(g, func(c *ZipConfig) { c.SourceRoleID = id })
 }
-func (f *fakeZipStore) SetZipCopy(_ context.Context, g, id string) error {
-	return f.update(g, func(c *ZipConfig) { c.CopyRoleID = id })
+func (f *fakeZipStore) SetZipCopy(_ context.Context, g, id, prev string) error {
+	return f.update(g, func(c *ZipConfig) { c.CopyRoleID, c.PrevCopyRoleID = id, prev })
 }
 func (f *fakeZipStore) SetZipDays(_ context.Context, g string, d int) error {
 	return f.update(g, func(c *ZipConfig) { c.InactiveDays = d })
@@ -111,6 +111,8 @@ func (f *fakeActivity) Active(context.Context, string, time.Time) (map[string]bo
 	return f.active, f.counting, f.err
 }
 
+func (f *fakeActivity) Coverage(context.Context, string) time.Time { return f.counting }
+
 // --- fixture ---
 
 const (
@@ -145,7 +147,7 @@ func zipFixture(t *testing.T) (*Plugin, *fakeOps, *fakeStore, *fakeAudit, *fakeP
 	zs := newFakeZipStore()
 	zs.jails = store
 	act := &fakeActivity{active: map[string]bool{"7000150": true}, counting: rezipNow.AddDate(0, -1, 0)}
-	p.WithZip(zs, act)
+	p.WithZip(zs, act, nil)
 	return p, ops, store, audit, perms, zs, act, scripts
 }
 
@@ -440,7 +442,7 @@ func TestRezipJobFollowsTheSwitch(t *testing.T) {
 	if !sched.registered[key] {
 		t.Fatal("expected the job registered")
 	}
-	if _, ok := sched.seeded[key]; !ok {
+	if at, ok := sched.seeded[key]; !ok || !at.Equal(rezipSchedule.Next(rezipNow)) {
 		t.Fatal("turning it on must seed, or a Monday-morning enable bags people at once")
 	}
 	p.reconcileRezip(context.Background(), zg, false, false)
@@ -587,7 +589,7 @@ func TestUnzipWithTheBagMissing(t *testing.T) {
 // zips reading as jails for the life of the process.
 func TestZipCacheRetriesAFailedRead(t *testing.T) {
 	p, _, _, _, _, zs, _, _ := zipFixture(t)
-	_ = zs.SetZipCopy(context.Background(), zg, "7000370")
+	_ = zs.SetZipCopy(context.Background(), zg, "7000370", "")
 	zs.err = errors.New("timeout")
 	if p.sentenceFor(zg, "7000370") != jailSentence {
 		t.Fatal("unreadable config reads as jail")
@@ -602,7 +604,7 @@ func TestZipCacheRetriesAFailedRead(t *testing.T) {
 // not a move out of the bag.
 func TestZipHasNoCounterpart(t *testing.T) {
 	p, _, _, _, _, zs, _, _ := zipFixture(t)
-	_ = zs.SetZipCopy(context.Background(), zg, "7000370")
+	_ = zs.SetZipCopy(context.Background(), zg, "7000370", "")
 	if other, ok := p.counterpartMarker(zg, "7000370"); ok {
 		t.Fatalf("zip counterpart %q", other)
 	}
@@ -667,7 +669,7 @@ func zipMessage(user string, roles ...string) discord.Message {
 }
 
 func waitSends(ops *fakeOps, n int) int {
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); {
 		ops.mu.Lock()
 		got := len(ops.dmSends)
 		ops.mu.Unlock()
@@ -801,5 +803,110 @@ func TestForgetGuildReregistersTheRezippening(t *testing.T) {
 	p.zip.mu.Unlock()
 	if still {
 		t.Fatal("ForgetGuild must drop the registration")
+	}
+}
+
+// TestRemadeBagSurvivesAFailedMove: if the rows can't move to a remade
+// bag, they still read as zips, /unzip still works, and the next sync
+// finishes the move.
+func TestRemadeBagSurvivesAFailedMove(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	ops.setMemberJoined(zg, "7000141", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := zs.ZipConfig(context.Background(), zg)
+	ops.deleteRole(zg, old.CopyRoleID)
+	ops.setMemberJoined(zg, "7000140", nil, longAgo())
+	ops.setMemberJoined(zg, "7000141", nil, longAgo())
+	store.retargetErr = errors.New("db down")
+	if _, err := p.syncZipCopy(context.Background(), zg, true); err != nil {
+		t.Fatal(err)
+	}
+	now, _ := zs.ZipConfig(context.Background(), zg)
+	if now.PrevCopyRoleID != old.CopyRoleID {
+		t.Fatalf("the old bag must be remembered until its rows move: %+v", now)
+	}
+	if p.sentenceFor(zg, old.CopyRoleID) != zipSentence {
+		t.Fatal("rows on the retired bag still read as zips")
+	}
+	handlerSession(t)
+	p.handleUnzip(context.Background(), topInteraction("unzip"))
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{human}) {
+		t.Fatalf("unzip off a retired bag, holds %v", got)
+	}
+
+	store.retargetErr = nil
+	if _, err := p.syncZipCopy(context.Background(), zg, false); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := zs.ZipConfig(context.Background(), zg); c.PrevCopyRoleID != "" {
+		t.Fatalf("prev should clear once moved: %+v", c)
+	}
+	if row, _, _ := store.GetJail(context.Background(), zg, "7000141"); row.JailRoleID != now.CopyRoleID {
+		t.Fatalf("row not moved: %+v", row)
+	}
+}
+
+// TestUnzipLeavesAHandMoveAlone: bag gone and the jail marker on instead
+// is a mod's hand; /unzip leaves it to /roles release.
+func TestUnzipLeavesAHandMoveAlone(t *testing.T) {
+	p, ops, _, _, _, _, _, _ := zipFixture(t)
+	p.jailChannelConfig.(*fakeSettings).markerRole[zg] = "7000990"
+	ops.setMemberJoined(zg, "7000140", []string{human, "7000302"}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	ops.setMemberJoined(zg, "7000140", []string{"7000990"}, longAgo())
+	rt := handlerSession(t)
+	p.handleUnzip(context.Background(), topInteraction("unzip"))
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{"7000990"}) || !rt.said("Not zipped") {
+		t.Fatalf("a hand jail must hold, holds %v", got)
+	}
+}
+
+// TestAutoJailWaitsOutAnUnzip: aimod's jail landing while /unzip holds
+// the member still jails them once the unzip is done.
+func TestAutoJailWaitsOutAnUnzip(t *testing.T) {
+	p, ops, store, _, _, _, _, _ := zipFixture(t)
+	ops.roles[zg] = append(ops.roles[zg], &frole{ID: "7000990", Name: "birdjailed"})
+	p.jailChannelConfig.(*fakeSettings).markerRole[zg] = "7000990"
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	old := zipRetryWait
+	zipRetryWait = 10 * time.Millisecond
+	t.Cleanup(func() { zipRetryWait = old })
+	key := jailKey(zg, "7000140")
+	if !p.claim(key) {
+		t.Fatal("claim")
+	}
+	done := make(chan error, 1)
+	go func() { done <- p.JailAutomatic(context.Background(), zg, "7000140", time.Hour, "spam", false) }()
+	time.Sleep(25 * time.Millisecond)
+	p.unclaim(key)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if row, ok, _ := store.GetJail(context.Background(), zg, "7000140"); !ok || p.sentenceFor(zg, row.JailRoleID) != jailSentence {
+		t.Fatalf("expected a jail, got %+v", row)
+	}
+}
+
+// TestNoNudgeWherePluginOff: /unzip is refused where roles is off, so the
+// reply pointing at it isn't sent.
+func TestNoNudgeWherePluginOff(t *testing.T) {
+	p, ops, _, _, _, zs, act, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	p.WithZip(zs, act, func(string) bool { return false })
+	cfg, _ := zs.ZipConfig(context.Background(), zg)
+	p.HandleMessage(zipMessage("7000140", cfg.CopyRoleID))
+	if waitSends(ops, 1) != 0 {
+		t.Fatal("no reply where the plugin is off")
 	}
 }

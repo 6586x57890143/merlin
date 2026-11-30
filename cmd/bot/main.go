@@ -378,7 +378,8 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	aimodPlugin.WithTraffic(statisticsPlugin)
 	// The zip script asks statistics who has been active, the same way:
 	// structural, so roles never imports statistics.
-	rolesPlugin.WithZip(roles.NewPostgresZipStore(db.Pool), statisticsPlugin)
+	rolesPlugin.WithZip(roles.NewPostgresZipStore(db.Pool), statisticsPlugin,
+		func(guildID string) bool { return settingsStore.PluginEnabled(guildID, "roles") })
 	registry.Register(adminconfigPlugin)
 	// Another bird on the link may ask merlin for a role an admin allowed
 	// it (/fleet); fleetgrant decides, the link only carries the ask.

@@ -624,6 +624,8 @@ func permOf(p *discord.Permissions) discord.Permissions {
 
 type fakeStore struct {
 	mu sync.Mutex
+	// retargetErr fails RetargetJails, for a remade bag whose rows can't move.
+	retargetErr error
 	// insertJailErr, when set, fails every InsertJail, for testing what the
 	// jail mutation leaves behind when the record can't be written.
 	insertJailErr  error
@@ -834,6 +836,9 @@ func (f *fakeStore) RestampJail(_ context.Context, guildID, userID, jailedBy, re
 func (f *fakeStore) RetargetJails(_ context.Context, guildID, from, to string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.retargetErr != nil {
+		return nil, f.retargetErr
+	}
 	var out []string
 	for k, rec := range f.jails {
 		if rec.GuildID == guildID && rec.JailRoleID == from {

@@ -72,8 +72,7 @@ const zipNudgeEvery = time.Hour
 // mod's to undo), nor a jail or vacation, nor staff's own bag ever opens
 // to it.
 func (p *Plugin) selfUnzippable(guildID string, rec JailRecord) bool {
-	copyID := p.zipCopy(guildID)
-	return copyID != "" && rec.JailRoleID == copyID && rec.JailedBy == core.ActorSystem && rec.Reason == rezipReason
+	return p.zipBags(guildID).holds(rec.JailRoleID) && rec.JailedBy == core.ActorSystem && rec.Reason == rezipReason
 }
 
 // HandleMessage reminds a member the rezippening bagged, who has just
@@ -86,8 +85,12 @@ func (p *Plugin) HandleMessage(m discord.Message) {
 		return
 	}
 	g := m.GuildID.String()
-	copyID, ok := p.zip.cached(g)
-	if !ok || copyID == "" || !slices.Contains(m.Member.RoleIDs, core.ID(copyID)) {
+	bags, ok := p.zip.cached(g)
+	if !ok || bags.copy == "" || !slices.Contains(m.Member.RoleIDs, core.ID(bags.copy)) {
+		return
+	}
+	// /unzip is refused where this plugin is off, so don't point at it.
+	if p.pluginOn != nil && !p.pluginOn(g) {
 		return
 	}
 	u := m.Author.ID.String()
@@ -169,22 +172,31 @@ type Activity interface {
 	// Active is everyone who posted or sat in voice since since, and when
 	// counting began in guildID (zero: not counting).
 	Active(ctx context.Context, guildID string, since time.Time) (map[string]bool, time.Time, error)
+	// Coverage is the same start-of-counting answer alone, for the panel.
+	Coverage(ctx context.Context, guildID string) time.Time
 }
 
 // WithZip attaches the zip script's store and activity source. Without it
 // the script does nothing and its commands say so.
-func (p *Plugin) WithZip(store ZipStore, activity Activity) {
-	p.zips, p.activity = store, activity
+func (p *Plugin) WithZip(store ZipStore, activity Activity, pluginOn func(guildID string) bool) {
+	p.zips, p.activity, p.pluginOn = store, activity, pluginOn
 }
 
 // zipState is the script's per-process cache: each guild's copy role, so
 // sentenceFor answers without a query, and which guilds have the job.
 type zipState struct {
 	mu sync.Mutex
-	// copyRole holds a guild only once its config has been read, so a
-	// failed read is retried on the next lookup rather than leaving every
-	// zip reading as a jail for the life of the process.
-	copyRole   map[string]string
+	// bags holds a guild only once its config has been read, so a failed
+	// read is retried on the next lookup rather than leaving every zip
+	// reading as a jail for the life of the process.
+	//
+	// ponytail: while that read keeps failing, zips read as jails (a
+	// /roles release then says jail's words). Every such path has just read
+	// role_jails from the same database, so the window is an outage's.
+	bags map[string]zipRoles
+	// regMu guards registered on its own: Register and Seed are Postgres
+	// writes, and mu sits on the gateway's message path.
+	regMu      sync.Mutex
 	registered map[string]bool
 	// shown is when /rezippening last posted in each guild, nudged when
 	// each bagged member was last reminded.
@@ -217,55 +229,73 @@ const countdownCooldown = 5 * time.Minute
 
 // claimShow reports whether key may have a public countdown now, and if so
 // records it.
-func (z *zipState) claimShow(channelID string, now time.Time) bool {
+func (z *zipState) claimShow(guildID string, now time.Time) bool {
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	if last, ok := z.shown[channelID]; ok && now.Sub(last) < countdownCooldown {
+	if last, ok := z.shown[guildID]; ok && now.Sub(last) < countdownCooldown {
 		return false
 	}
 	if z.shown == nil {
 		z.shown = make(map[string]time.Time)
 	}
-	// ponytail: never pruned; one entry per channel that ever asked.
-	z.shown[channelID] = now
+	z.shown[guildID] = now
 	return true
 }
 
-func (z *zipState) cached(guildID string) (string, bool) {
+// unclaimShow gives back a claim whose countdown never got posted.
+func (z *zipState) unclaimShow(guildID string) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	id, ok := z.copyRole[guildID]
-	return id, ok
+	delete(z.shown, guildID)
 }
 
-// zipCopy is guildID's bag role, "" when it has none. sentenceFor and the
-// sweep read it, so it is cached; a guild not yet read is read now.
-func (p *Plugin) zipCopy(guildID string) string {
-	if p.zips == nil {
-		return ""
+// zipRoles is a guild's bag (copy) and, while its rows are still being
+// moved off it, the bag it replaced (prev). A row on either is a zip.
+type zipRoles struct{ copy, prev string }
+
+func (r zipRoles) holds(marker string) bool {
+	return marker != "" && (marker == r.copy || marker == r.prev)
+}
+
+func (z *zipState) cached(guildID string) (zipRoles, bool) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	r, ok := z.bags[guildID]
+	return r, ok
+}
+
+func (z *zipState) set(guildID string, r zipRoles) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if z.bags == nil {
+		z.bags = make(map[string]zipRoles)
 	}
-	if id, ok := p.zip.cached(guildID); ok {
-		return id
+	z.bags[guildID] = r
+}
+
+// zipBags is guildID's bag roles. sentenceFor and the sweep read it, so it
+// is cached; a guild not yet read is read now.
+func (p *Plugin) zipBags(guildID string) zipRoles {
+	if p.zips == nil {
+		return zipRoles{}
+	}
+	if r, ok := p.zip.cached(guildID); ok {
+		return r
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), stateWriteTimeout)
 	defer cancel()
 	cfg, err := p.zips.ZipConfig(ctx, guildID)
 	if err != nil {
 		p.log.Error("roles: zip: read config", "guild", guildID, "err", err)
-		return ""
+		return zipRoles{}
 	}
-	p.zip.setCopy(guildID, cfg.CopyRoleID)
-	return cfg.CopyRoleID
+	r := zipRoles{cfg.CopyRoleID, cfg.PrevCopyRoleID}
+	p.zip.set(guildID, r)
+	return r
 }
 
-func (z *zipState) setCopy(guildID, roleID string) {
-	z.mu.Lock()
-	defer z.mu.Unlock()
-	if z.copyRole == nil {
-		z.copyRole = make(map[string]string)
-	}
-	z.copyRole[guildID] = roleID
-}
+// zipCopy is guildID's current bag role, "" when it has none.
+func (p *Plugin) zipCopy(guildID string) string { return p.zipBags(guildID).copy }
 
 // loadZip reads guildID's copy role into the cache and registers or drops
 // the rezippening to match the switch. From SyncGuild.
@@ -275,7 +305,7 @@ func (p *Plugin) loadZip(guildID string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), stateWriteTimeout)
 	defer cancel()
-	p.zipCopy(guildID)
+	p.zipBags(guildID)
 	p.reconcileRezip(ctx, guildID, p.scriptOn(ctx, guildID, scriptZip), false)
 }
 
@@ -283,13 +313,14 @@ func (p *Plugin) loadZip(guildID string) {
 // drops it where it is off: a job exists only where it has work. seed is
 // set when an admin has just turned the script on: a job the scheduler has
 // never seen is due at once, and on a Monday morning that would be a real
-// rezippening nobody was warned of, so the first one waits for next week.
+// rezippening nobody was warned of, so the first one waits for next week:
+// the job is seeded as though the coming one had already run.
 // A restart does not seed, so the scheduler's own record of the last run
 // stands. The run also skips a week it is too late for (rezipLateness).
 func (p *Plugin) reconcileRezip(ctx context.Context, guildID string, on, seed bool) {
 	key := scheduler.JobKey(guildID, rezipJob)
-	p.zip.mu.Lock()
-	defer p.zip.mu.Unlock()
+	p.zip.regMu.Lock()
+	defer p.zip.regMu.Unlock()
 	if p.zip.registered == nil {
 		p.zip.registered = make(map[string]bool)
 	}
@@ -303,7 +334,7 @@ func (p *Plugin) reconcileRezip(ctx context.Context, guildID string, on, seed bo
 		}
 		p.zip.registered[guildID] = true
 		if seed {
-			if err := p.sched.Seed(ctx, key, p.now()); err != nil {
+			if err := p.sched.Seed(ctx, key, rezipSchedule.Next(p.now())); err != nil {
 				p.log.Error("roles: zip: seed rezippening", "guild", guildID, "err", err)
 			}
 		}
@@ -371,7 +402,15 @@ func (p *Plugin) syncZipCopy(ctx context.Context, guildID string, mirror bool) (
 		}
 		return "", fmt.Errorf("no ziploc role is set and none is called %q: pick one on the Zip page of `/roles settings`", zipDefaultRoleName)
 	}
-	cp := findRole(roles, cfg.CopyRoleID)
+	cp, prev := findRole(roles, cfg.CopyRoleID), cfg.PrevCopyRoleID
+	if cp == nil && cfg.CopyRoleID != "" && prev != "" {
+		// The bag before last still has rows: fold them into the last bag,
+		// so one retired bag is all that is ever being moved off.
+		if _, err := p.store.RetargetJails(ctx, guildID, prev, cfg.CopyRoleID); err != nil {
+			return "", err
+		}
+		prev = ""
+	}
 	if cp == nil {
 		// Only what an ordinary member could hold: whoever picks the source
 		// role, /zip is a mod's command, and a copy of a role carrying
@@ -384,18 +423,31 @@ func (p *Plugin) syncZipCopy(ctx context.Context, guildID string, mirror bool) (
 		if err != nil {
 			return "", fmt.Errorf("roles: make the bag's copy: %w", err)
 		}
-		if err := p.zips.SetZipCopy(ctx, guildID, made.ID.String()); err != nil {
+		// The old bag is recorded as retired in the same write that names
+		// the new one, before its rows are moved: if the move fails, or the
+		// process dies, those rows still read as zips and the next sync
+		// moves them.
+		if cfg.CopyRoleID != "" {
+			prev = cfg.CopyRoleID
+		}
+		if err := p.zips.SetZipCopy(ctx, guildID, made.ID.String(), prev); err != nil {
 			return "", err
 		}
-		p.zip.setCopy(guildID, made.ID.String())
+		p.zip.set(guildID, zipRoles{made.ID.String(), prev})
 		p.auditZip(ctx, guildID, core.ActorSystem, "roles.zip_copy_made",
 			fmt.Sprintf("copy=%s source=%s", core.MentionRole(made.ID.String()), core.MentionRole(src.ID.String())))
-		if cfg.CopyRoleID != "" {
-			p.moveZipped(ctx, guildID, cfg.CopyRoleID, made.ID.String())
-		}
 		cp, mirror = made, true
 	}
-	p.zip.setCopy(guildID, cp.ID.String())
+	if prev != "" {
+		if err := p.moveZipped(ctx, guildID, prev, cp.ID.String()); err != nil {
+			p.log.Error("roles: zip: move zips to the new bag, will retry", "guild", guildID, "err", err)
+		} else if err := p.zips.SetZipCopy(ctx, guildID, cp.ID.String(), ""); err != nil {
+			p.log.Error("roles: zip: retire the old bag", "guild", guildID, "err", err)
+		} else {
+			prev = ""
+		}
+	}
+	p.zip.set(guildID, zipRoles{cp.ID.String(), prev})
 	if mirror {
 		// Keep the copy in step with the role it copies, which may have been
 		// edited or swapped for another on the panel since it was made.
@@ -460,11 +512,10 @@ func (p *Plugin) mirrorOverwrites(guildID, sourceID, copyID string) (changed int
 // statement, and puts the new bag on each member. A member the role edit
 // fails for still has a row on the current bag, which is what /unzip
 // needs: it puts the bag back before releasing (handleUnzip).
-func (p *Plugin) moveZipped(ctx context.Context, guildID, oldCopy, newCopy string) {
+func (p *Plugin) moveZipped(ctx context.Context, guildID, oldCopy, newCopy string) error {
 	moved, err := p.store.RetargetJails(ctx, guildID, oldCopy, newCopy)
 	if err != nil {
-		p.log.Error("roles: zip: move zips to the new bag", "guild", guildID, "err", err)
-		return
+		return err
 	}
 	for _, userID := range moved {
 		if err := p.ops(guildID).AddMemberRole(core.ID(guildID), core.ID(userID), core.ID(newCopy), rest.WithReason("zip: the bag was remade")); err != nil &&
@@ -472,6 +523,7 @@ func (p *Plugin) moveZipped(ctx context.Context, guildID, oldCopy, newCopy strin
 			p.log.Error("roles: zip: put the new bag on", "guild", guildID, "user", userID, "err", err)
 		}
 	}
+	return nil
 }
 
 // zipCopyName is the copy's name for a source named name, within
@@ -514,11 +566,11 @@ func (p *Plugin) remakeOrForget(ctx context.Context, guildID, roleID string) {
 	// strands nobody.
 	if !p.scriptOn(ctx, guildID, scriptZip) {
 		if held, err := p.zips.Zipped(ctx, guildID, roleID); err == nil && !held {
-			if err := p.zips.SetZipCopy(ctx, guildID, ""); err != nil {
+			if err := p.zips.SetZipCopy(ctx, guildID, "", ""); err != nil {
 				p.log.Error("roles: zip: forget the deleted bag", "guild", guildID, "err", err)
 				return
 			}
-			p.zip.setCopy(guildID, "")
+			p.zip.set(guildID, zipRoles{})
 			return
 		}
 	}
@@ -531,9 +583,11 @@ func (p *Plugin) remakeOrForget(ctx context.Context, guildID, roleID string) {
 // re-invite registers the rezippening again (ForgetGuild).
 func (z *zipState) forget(guildID string) {
 	z.mu.Lock()
-	defer z.mu.Unlock()
+	delete(z.bags, guildID)
+	z.mu.Unlock()
+	z.regMu.Lock()
 	delete(z.registered, guildID)
-	delete(z.copyRole, guildID)
+	z.regMu.Unlock()
 }
 
 // lastRezip is the most recent rezippening at or before now.
@@ -852,7 +906,10 @@ func (p *Plugin) handleUnzip(ctx context.Context, ix *core.Ix) {
 
 // unzipGuard is what /unzip checks under the member claim: the row is
 // still one the rezippening wrote, and the member isn't in staff's own bag
-// (sourceRoleID). A missing bag on such a row is put back before release.
+// (sourceRoleID). A rezippening row whose bag is missing is let out all the
+// same (the bag was deleted or remade under them, merlin's gap), unless the
+// member now wears the jail or vacation marker: that is a mod's hand, and
+// the confused-deputy rule leaves it to /roles release.
 func (p *Plugin) unzipGuard(guildID, sourceRoleID string) releaseGuard {
 	return func(now JailRecord, held []string) (bool, error) {
 		if !p.selfUnzippable(guildID, now) {
@@ -860,6 +917,14 @@ func (p *Plugin) unzipGuard(guildID, sourceRoleID string) releaseGuard {
 		}
 		if sourceRoleID != "" && slices.Contains(held, sourceRoleID) {
 			return false, errStaffBag
+		}
+		if slices.Contains(held, now.JailRoleID) {
+			return false, nil
+		}
+		for _, marker := range []string{p.knownJailRole(guildID), p.configuredVacationRole(guildID)} {
+			if marker != "" && slices.Contains(held, marker) {
+				return false, errNotUnzippable
+			}
 		}
 		return true, nil
 	}
@@ -888,6 +953,7 @@ func (p *Plugin) handleRezippening(ctx context.Context, ix *core.Ix) {
 		return
 	}
 	if err := ix.DeferPublic(); err != nil {
+		p.zip.unclaimShow(ix.GuildID)
 		p.log.Error("roles: zip: defer countdown failed", "guild", ix.GuildID, "err", err)
 		return
 	}
@@ -898,6 +964,7 @@ func (p *Plugin) handleRezippening(ctx context.Context, ix *core.Ix) {
 	gif, err := renderCountdown(now, next)
 	if err != nil {
 		p.log.Error("roles: zip: render countdown", "guild", ix.GuildID, "err", err)
+		p.zip.unclaimShow(ix.GuildID)
 		_ = ix.FollowUpEmbed(embed)
 		return
 	}
@@ -936,10 +1003,8 @@ func (p *Plugin) zipParts(ctx context.Context, guildID string, canSet bool) []di
 	}
 	if p.activity != nil {
 		since := now.AddDate(0, 0, -cfg.InactiveDays)
-		_, counting, err := p.activity.Active(ctx, guildID, since)
+		counting := p.activity.Coverage(ctx, guildID)
 		switch {
-		case err != nil:
-			rows = append(rows, [2]string{"Activity", "unreadable"})
 		case counting.IsZero():
 			rows = append(rows, [2]string{"Activity", "statistics is off here, so nobody is bagged"})
 		case counting.After(since):

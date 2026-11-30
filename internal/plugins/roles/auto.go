@@ -57,7 +57,34 @@ func (p *Plugin) ReleaseAutomatic(ctx context.Context, guildID, userID, reason s
 	return nil
 }
 
+// zipRetryWait is how long an automatic jail waits for an /unzip in
+// progress on the same member before trying again, and zipRetries how many
+// times. A var so tests need not wait.
+var zipRetryWait = 500 * time.Millisecond
+
+const zipRetries = 5
+
 func (p *Plugin) JailAutomatic(ctx context.Context, guildID, userID string, duration time.Duration, reason string, targetConsented bool) error {
+	return p.jailAutomatic(ctx, guildID, userID, duration, reason, targetConsented, zipRetries)
+}
+
+// retryAutomatic waits out a release in progress on the member (most
+// likely their own /unzip) and tries the automatic jail again, so the
+// sanction lands once they are out rather than being lost; err once the
+// retries are spent.
+func (p *Plugin) retryAutomatic(ctx context.Context, guildID, userID string, duration time.Duration, reason string, targetConsented bool, retries int, err error) error {
+	if retries <= 0 {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(zipRetryWait):
+	}
+	return p.jailAutomatic(ctx, guildID, userID, duration, reason, targetConsented, retries-1)
+}
+
+func (p *Plugin) jailAutomatic(ctx context.Context, guildID, userID string, duration time.Duration, reason string, targetConsented bool, retries int) error {
 	if duration <= 0 {
 		return errors.New("roles: automatic jail needs a positive duration")
 	}
@@ -90,6 +117,9 @@ func (p *Plugin) JailAutomatic(ctx context.Context, guildID, userID string, dura
 	}
 
 	_, err = p.applyJail(ctx, guildID, jailRoleID, jailTarget{userID: userID, roles: core.IDStrings(member.RoleIDs)}, duration, core.ActorSystem, reason)
+	if errors.Is(err, errReleaseInProgress) {
+		return p.retryAutomatic(ctx, guildID, userID, duration, reason, targetConsented, retries, err)
+	}
 	if !errors.Is(err, ErrAlreadyJailed) {
 		return err
 	}
@@ -114,6 +144,12 @@ func (p *Plugin) JailAutomatic(ctx context.Context, guildID, userID string, dura
 		// otherwise leave them in it with nothing done.
 		at := p.now().Add(duration)
 		if _, err := p.transferJailWithDeadline(ctx, guildID, jailTarget{userID: userID, roles: core.IDStrings(member.RoleIDs)}, jailRoleID, &at, false); err != nil {
+			// /unzip is letting them out this moment (claim held, or the row
+			// just went). Once it has, this is an ordinary first jail: wait
+			// and go again rather than lose the sanction.
+			if errors.Is(err, errReleaseInProgress) || errors.Is(err, ErrNotJailed) {
+				return p.retryAutomatic(ctx, guildID, userID, duration, reason, targetConsented, retries, err)
+			}
 			return err
 		}
 		if err := p.store.RestampJail(ctx, guildID, userID, core.ActorSystem, reason, p.now()); err != nil {

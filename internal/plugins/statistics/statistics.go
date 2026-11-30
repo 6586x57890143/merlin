@@ -724,3 +724,12 @@ func (p *Plugin) Active(ctx context.Context, guildID string, since time.Time) (m
 	// only from the later of the two (memberCoverage's rule).
 	return out, p.memberCoverage(ctx, guildID, p.now()), nil
 }
+
+// Coverage is Active's second answer alone, without reading any counts:
+// for a settings page that only says whether the window is covered.
+func (p *Plugin) Coverage(ctx context.Context, guildID string) time.Time {
+	if !p.enabled(guildID) {
+		return time.Time{}
+	}
+	return p.memberCoverage(ctx, guildID, p.now())
+}

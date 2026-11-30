@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS roles_zip_config (
     guild_id       TEXT        PRIMARY KEY,
     source_role_id TEXT        NOT NULL DEFAULT '',
     copy_role_id   TEXT        NOT NULL DEFAULT '',
+    -- A bag merlin replaced (somebody deleted it) whose rows may not all
+    -- have moved yet; cleared once they have. Rows on it still read as zips.
+    prev_copy_role_id TEXT     NOT NULL DEFAULT '',
     inactive_days  INTEGER     NOT NULL DEFAULT 7 CHECK (inactive_days BETWEEN 1 AND 60),
     last_run_at    TIMESTAMPTZ,
     last_zipped    INTEGER     NOT NULL DEFAULT 0

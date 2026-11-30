@@ -144,7 +144,7 @@ func TestZipStoreThroughPostgres(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, err := range []error{
-		zs.SetZipSource(ctx, guild, "src"), zs.SetZipCopy(ctx, guild, "cp"), zs.SetZipDays(ctx, guild, 14),
+		zs.SetZipSource(ctx, guild, "src"), zs.SetZipCopy(ctx, guild, "cp", "old"), zs.SetZipDays(ctx, guild, 14),
 		zs.FinishRezip(ctx, guild, now, 3),
 	} {
 		if err != nil {
@@ -152,7 +152,7 @@ func TestZipStoreThroughPostgres(t *testing.T) {
 		}
 	}
 	c, err := zs.ZipConfig(ctx, guild)
-	if err != nil || c.SourceRoleID != "src" || c.CopyRoleID != "cp" || c.InactiveDays != 14 || c.LastZipped != 3 || c.LastRunAt == nil || !c.LastRunAt.Equal(now) {
+	if err != nil || c.SourceRoleID != "src" || c.CopyRoleID != "cp" || c.PrevCopyRoleID != "old" || c.InactiveDays != 14 || c.LastZipped != 3 || c.LastRunAt == nil || !c.LastRunAt.Equal(now) {
 		t.Fatalf("round trip: %+v %v", c, err)
 	}
 	if err := zs.SetZipDays(ctx, guild, 0); err == nil {

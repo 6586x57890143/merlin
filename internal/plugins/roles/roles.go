@@ -92,6 +92,9 @@ type Plugin struct {
 	zips     ZipStore
 	activity Activity
 	zip      zipState
+	// pluginOn reports whether this plugin is enabled in a guild; nil is
+	// always. Only the zip script's message hook reads it.
+	pluginOn func(guildID string) bool
 
 	mu              sync.Mutex
 	sweepRegistered map[string]bool // guild ID -> sweep job registered

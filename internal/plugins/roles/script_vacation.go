@@ -101,7 +101,7 @@ func (p *Plugin) sentenceFor(guildID, markerRoleID string) sentence {
 	if markerRoleID != "" && markerRoleID == p.configuredVacationRole(guildID) {
 		return vacationSentence
 	}
-	if markerRoleID != "" && markerRoleID == p.zipCopy(guildID) {
+	if p.zipBags(guildID).holds(markerRoleID) {
 		return zipSentence
 	}
 	return jailSentence
