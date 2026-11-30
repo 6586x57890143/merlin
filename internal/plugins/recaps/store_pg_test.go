@@ -72,9 +72,137 @@ func TestPostgresStore(t *testing.T) {
 	if sp.Recaps != 1 || sp.Calls != 2 || sp.Cost < 0.0299 || sp.Cost > 0.0301 {
 		t.Fatalf("spend %+v", sp)
 	}
+	// Feedback: one row a member, useful and noise kept apart.
+	if r, has, err := s.Posted(ctx, g, "m1"); err != nil || !has || r.ChannelID != "c" || r.Highlights != 3 {
+		t.Fatalf("posted %+v %v %v", r, has, err)
+	}
+	if _, has, _ := s.Posted(ctx, g, "nope"); has {
+		t.Fatal("a message that is no recap is one")
+	}
+	yes, no := true, false
+	vote := func(user string, useful *bool, noise []int) []int {
+		t.Helper()
+		marked, err := s.Vote(ctx, g, "m1", user, useful, noise, day)
+		ok(err)
+		return marked
+	}
+	vote("u1", &yes, nil)
+	vote("u1", nil, []int{0, 1})
+	if marked := vote("u1", nil, []int{0, 2}); !slices.Equal(marked, []int{0, 2}) {
+		t.Fatalf("a pick did not replace the last: %v", marked)
+	}
+	vote("u1", &no, nil)
+	vote("u2", nil, []int{2})
+	vote("u3", nil, nil)
+	vs, err := s.Verdicts(ctx, g, day.Add(-3*time.Hour))
+	ok(err)
+	if len(vs) != 1 || vs[0].ChannelID != "c" || vs[0].Useful != 0 || vs[0].NotUseful != 1 || vs[0].Noise[0] != 1 || vs[0].Noise[2] != 2 {
+		t.Fatalf("verdicts %+v", vs)
+	}
+	// Notes: proposed, settled only for the candidate that competed, reset.
+	propose := func(notes string, at time.Time) {
+		t.Helper()
+		read, err := s.Config(ctx, g)
+		ok(err)
+		if took, err := s.Stamp(ctx, g, read, at); err != nil || !took {
+			t.Fatal("stamp did not take", err)
+		}
+		if took, err := s.Propose(ctx, g, notes, at); err != nil || !took {
+			t.Fatal("propose did not take", err)
+		}
+	}
+	before, err := s.Config(ctx, g)
+	ok(err)
+	propose("- a", day)
+	if took, err := s.Stamp(ctx, g, before, day.Add(time.Minute)); err != nil || took {
+		t.Fatal("a stamp from a stale read took", err)
+	}
+	if applied, err := s.Settle(ctx, g, "- other", true, day); err != nil || applied {
+		t.Fatal("a stale settle applied", err)
+	}
+	c, err = s.Config(ctx, g)
+	ok(err)
+	if c.Candidate != "- a" || c.Notes != "" || !c.ProposedAt.Equal(day) {
+		t.Fatalf("a stale settle took: %+v", c)
+	}
+	if applied, err := s.Settle(ctx, g, "- a", true, day); err != nil || !applied {
+		t.Fatal("settle did not apply", err)
+	}
+	c, err = s.Config(ctx, g)
+	ok(err)
+	if c.Notes != "- a" || c.Candidate != "" || !c.RevisedAt.Equal(day) || !c.TournamentAt.Equal(day) {
+		t.Fatalf("settled %+v", c)
+	}
+	propose("- b", day.Add(30*time.Minute))
+	if _, err := s.Settle(ctx, g, "- b", false, day.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	ok(s.Played(ctx, g, "", day.Add(2*time.Hour)))
+	c, err = s.Config(ctx, g)
+	ok(err)
+	if c.Notes != "- a" || c.Candidate != "" || !c.TournamentAt.Equal(day.Add(2*time.Hour)) {
+		t.Fatalf("lost %+v", c)
+	}
+	ok(s.ResetNotes(ctx, g, day.Add(3*time.Hour)))
+	if c, _ = s.Config(ctx, g); c.Notes != "" || !c.ProposedAt.IsZero() || !c.RevisedAt.Equal(day.Add(3*time.Hour)) {
+		t.Fatalf("reset %+v", c)
+	}
+	// A proposal takes only if nothing moved since its stamp.
+	stamp := day.Add(4 * time.Hour)
+	read, err := s.Config(ctx, g)
+	ok(err)
+	if took, err := s.Stamp(ctx, g, read, stamp); err != nil || !took {
+		t.Fatal("stamp after reset did not take", err)
+	}
+	if took, err := s.Propose(ctx, g, "- c", stamp.Add(time.Second)); err != nil || took {
+		t.Fatal("a proposal took over another's stamp", err)
+	}
+	if took, err := s.Propose(ctx, g, "- c", stamp); err != nil || !took {
+		t.Fatal("a proposal did not take", err)
+	}
+	if n, err := s.Voters(ctx, g, day.Add(-48*time.Hour), nil); err != nil || n != 2 {
+		t.Fatalf("voters %d %v", n, err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM recaps_feedback WHERE guild_id = $1`, g); err != nil {
+		t.Fatal(err)
+	}
+
 	n, err := s.PruneBefore(ctx, day.Add(-24*time.Hour))
 	ok(err)
 	if n < 1 {
 		t.Fatalf("pruned %d", n)
+	}
+}
+
+// A click after a tournament starts the member over: old marks don't ride
+// the new click past it.
+func TestOldMarksAreClearedAfterATournament(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := context.Background()
+	s := NewPostgresStore(pool)
+	const g = "recaps-test-marks"
+	clear := func() {
+		for _, table := range []string{"recaps_config", "recaps_runs", "recaps_feedback"} {
+			if _, err := pool.Exec(ctx, `DELETE FROM `+table+` WHERE guild_id = $1`, g); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	clear()
+	t.Cleanup(clear)
+	day := time.Now().UTC().Truncate(time.Second)
+	if err := s.SetEnabled(ctx, g, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Vote(ctx, g, "m", "u", nil, []int{0, 1}, day.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Played(ctx, g, "", day.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	marked, err := s.Vote(ctx, g, "m", "u", &yes, nil, day)
+	if err != nil || len(marked) != 0 {
+		t.Fatalf("old marks rode a new click past a tournament: %v %v", marked, err)
 	}
 }

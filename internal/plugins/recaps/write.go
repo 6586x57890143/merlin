@@ -19,9 +19,10 @@ var errUnread = errors.New("recaps: too little could be read")
 // errUnusable is an answer with nothing in it that could be posted.
 var errUnusable = errors.New("recaps: nothing in the answer could be posted")
 
-// writeTimeout bounds one recap, reading and the call together. The
-// interaction's token lasts fifteen minutes.
-const writeTimeout = 4 * time.Minute
+// writeTimeout bounds one recap: reading, the call, and a tournament's two
+// more when one is due (due needs that much left). The interaction's token
+// lasts fifteen minutes.
+const writeTimeout = 7 * time.Minute
 
 // descriptionRoom is Discord's 4096 for an embed description, less a margin.
 const descriptionRoom = 4000
@@ -34,6 +35,12 @@ type outcome struct {
 	partial bool
 	recap   recap
 	cost    float64
+	// learning is the part of cost a tournament spent.
+	learning float64
+	// pk is what was sent, and written what the model wrote before any
+	// check, for teaching once the recap is posted.
+	pk      packed
+	written recap
 }
 
 // compose reads the window, as far as whoever reads dest may see it, sifts
@@ -45,7 +52,7 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	if err != nil {
 		return err
 	}
-	kept := sift(rd.messages, cfg.OptOutUserIDs)
+	kept := p.prefilter(ctx, guildID, sift(rd.messages, cfg.OptOutUserIDs))
 	o.plan, o.read, o.partial = choose(kept, now), rd.read, rd.partial
 	if o.plan.tier == quiet {
 		// "Nothing happened" is said only of a window read to the end, and
@@ -57,15 +64,20 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	}
 	pk := pack(o.plan, rd.names, cfg.OptOutUserIDs)
 	o.sent = pk.sent
-	a, err := p.engine.Ask(ctx, guildID, prompt(o.plan, pk, cfg.Focus))
+	a, err := p.engine.Ask(ctx, guildID, prompt(o.plan, pk, cfg.Focus, cfg.Notes))
 	o.cost = a.Cost
 	if err != nil {
 		return err
 	}
-	r, err := parse(a.Text, pk, o.plan.tier.highlights)
+	text := a.Text
+	if _, err := parse(text, pk, o.plan.tier.highlights); err == nil && p.due(ctx, guildID, cfg) {
+		text = p.tournament(ctx, guildID, cfg, o, pk, text)
+	}
+	r, err := parse(text, pk, o.plan.tier.highlights)
 	if err != nil {
 		return err
 	}
+	o.written = r
 	if o.recap, err = p.publishable(ctx, guildID, r); err != nil {
 		return err
 	}
@@ -75,6 +87,7 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	if len(o.recap.highlights) == 0 && (o.recap.offered > 0 || o.partial) {
 		return errUnusable
 	}
+	o.pk = pk
 	return nil
 }
 
@@ -83,43 +96,61 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 func (p *Plugin) post(ix *core.Ix, cfg Config) {
 	defer p.release(ix.GuildID)
 	var o outcome
+	var posted string
 	defer func() {
 		if r := recover(); r != nil {
 			p.log.Error("recaps: panic", "guild", ix.GuildID, "value", r)
-			// Never leave the channel a "thinking" placeholder.
-			p.failed(ix, o, fmt.Errorf("recaps: panic: %v", r))
+			// Never leave the channel a "thinking" placeholder, and never
+			// write a failure over a recap that is already up.
+			if posted == "" {
+				p.failed(ix, o, fmt.Errorf("recaps: panic: %v", r))
+			}
 		}
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
-	var posted string
 	// What was paid for is booked whether or not anything is posted, and
-	// registered first so a panic after the call books it too.
+	// registered first so a panic after the call books it too. Booked once:
+	// as soon as a recap is up, so a vote on it a moment later finds it.
 	book := context.WithoutCancel(ctx)
-	defer func() {
+	booked := false
+	bookRun := func() {
+		if booked {
+			return
+		}
+		booked = true
 		run := Run{
 			GuildID: ix.GuildID, ChannelID: ix.ChannelID, MessageID: posted, CreatedAt: p.now(), WindowHours: int(o.plan.window.Hours()),
-			Tier: o.plan.tier.name, Read: o.read, Kept: o.plan.kept, Sent: o.sent, Highlights: len(o.recap.highlights), Cost: o.cost,
+			Tier: o.plan.tier.name, Read: o.read, Kept: o.plan.kept, Sent: o.sent, Highlights: len(o.recap.highlights), Cost: o.cost - o.learning,
 		}
 		if run.Cost > 0 || run.MessageID != "" {
 			if err := p.store.AddRun(book, run); err != nil {
 				p.log.Error("recaps: book run", "guild", ix.GuildID, "err", err)
 			}
 		}
-	}()
+		// What a tournament spent is learning, booked as its own.
+		p.bookLearning(book, ix.GuildID, o.learning)
+	}
+	defer bookRun()
 	err := p.compose(ctx, ix.GuildID, ix.ChannelID, cfg, &o)
 	ctx = book
 	if err != nil {
 		p.failed(ix, o, err)
 		return
 	}
-	id, err := ix.FollowUpEmbedPosted(p.embed(ctx, ix.GuildID, o), []discord.LayoutComponent{})
+	o.recap.highlights = fit(ix.GuildID, o.recap)
+	id, err := ix.FollowUpEmbedPosted(p.embed(ctx, ix.GuildID, o), feedback(o))
 	if err != nil {
 		// Never leave the channel a "thinking" placeholder.
 		p.failed(ix, o, err)
 		return
 	}
 	posted = id
+	bookRun()
+	// Taught from what was posted, after fit, never from what was cut; and
+	// what the model wrote before any check, so a topic blocked by aimod's
+	// check is not mistaken for one it left out.
+	p.teach(ctx, ix.GuildID, o.pk, o.recap, o.written, o.written.offered >= o.plan.tier.highlights)
 	// A quiet line costs nothing, so it counts against nobody.
 	if o.cost > 0 {
 		p.asked(ix.GuildID, ix.UserID)
@@ -170,31 +201,47 @@ func (p *Plugin) embed(ctx context.Context, guildID string, o outcome) discord.E
 	} else {
 		b.WriteString(o.recap.headline)
 	}
-	for _, h := range o.recap.highlights {
-		var where []string
-		for i, m := range h.links {
-			label := "jump"
-			if i > 0 {
-				label = fmt.Sprint(i + 1)
-			}
-			where = append(where, "["+label+"]("+core.MessageLink(guildID, m.channelID, m.id)+")")
-		}
-		part := "\n\n**" + h.title + "**\n" + h.body + "\n-# " + core.MentionChannel(h.links[0].channelID) + " · " + strings.Join(where, " ")
-		// Whole highlights, in the order written, to Discord's limit: one cut
-		// in half loses its links.
-		if b.Len()+len(part) > descriptionRoom {
-			break
-		}
-		b.WriteString(part)
+	for _, h := range fit(guildID, o.recap) {
+		b.WriteString(part(guildID, h))
 	}
 	e := core.Embed(core.ColorInfo, title, core.TruncateEmbedDescription(b.String()))
 	e.Footer = &discord.EmbedFooter{Text: footer(o)}
 	return e
 }
 
+// fit is the highlights that go into the embed: whole ones, in the order
+// written, to Discord's limit, since one cut in half loses its links. The
+// noise picker and the booked count are these, never the rest.
+func fit(guildID string, r recap) []highlight {
+	size := len(r.headline) + 200 // the quiet line or headline, with room
+	for i, h := range r.highlights {
+		if size += len(part(guildID, h)); size > descriptionRoom {
+			return r.highlights[:i]
+		}
+	}
+	return r.highlights
+}
+
+// part is one highlight as the embed shows it.
+func part(guildID string, h highlight) string {
+	var where []string
+	for i, m := range h.links {
+		label := "jump"
+		if i > 0 {
+			label = fmt.Sprint(i + 1)
+		}
+		where = append(where, "["+label+"]("+core.MessageLink(guildID, m.channelID, m.id)+")")
+	}
+	return "\n\n**" + h.title + "**\n" + h.body + "\n-# " + core.MentionChannel(h.links[0].channelID) + " · " + strings.Join(where, " ")
+}
+
 // footer is what one recap read and what it cost.
 func footer(o outcome) string {
-	s := fmt.Sprintf("recaps · cost %s · %s read, %s kept, %s sent · %s", dollars(o.cost),
+	cost := dollars(o.cost)
+	if o.learning > 0 {
+		cost += " (" + dollars(o.learning) + " of it learning)"
+	}
+	s := fmt.Sprintf("recaps · cost %s · %s read, %s kept, %s sent · %s", cost,
 		count(o.read), count(o.plan.kept), count(o.sent), o.plan.tier.name)
 	if o.partial {
 		s += " · partly read"

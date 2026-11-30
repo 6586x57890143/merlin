@@ -143,13 +143,15 @@ type packed struct {
 	refs   map[string]message // alias -> message
 	sent   int
 	legend []string
+	// cluster is the conversation each sent message was in, by message ID.
+	cluster map[string]int
 }
 
 // pack writes p's conversations into the tier's room, heaviest first, each
 // given room by its weight. Inside one, the messages that matter most are
 // kept, in the order they were said.
 func pack(p plan, names map[string]string, optedOut []string) packed {
-	out := packed{users: map[string]string{}, refs: map[string]message{}}
+	out := packed{users: map[string]string{}, refs: map[string]message{}, cluster: map[string]int{}}
 	alias := map[string]string{} // user ID -> alias
 	user := func(id, name string) string {
 		if a, ok := alias[id]; ok {
@@ -166,7 +168,7 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 	}
 	var body strings.Builder
 	room := p.tier.chars
-	for _, c := range p.clusters {
+	for ci, c := range p.clusters {
 		if room <= 0 {
 			break
 		}
@@ -188,7 +190,14 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 		}
 		for _, l := range lines {
 			a := fmt.Sprintf("m%d", len(out.refs)+1)
-			out.refs[a] = l.first
+			// What a run drew counts for the run: its reactions, and a run of
+			// several is never weak (teach).
+			m := l.first
+			m.reactions = l.reactions
+			if l.count > 1 {
+				m.words = max(m.words, 8)
+			}
+			out.refs[a], out.cluster[l.first.id] = m, ci
 			for _, id := range l.ids {
 				ref[id] = a
 			}

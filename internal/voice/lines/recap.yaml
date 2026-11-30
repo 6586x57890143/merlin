@@ -128,3 +128,23 @@ recap.cant_read:
   - "without message content i can't see what anyone said, so no recap"
   - "i can't read what was said, message content is turned off"
   - "nothing to recap from here: i can't read message content"
+
+recap.thanks:
+  - "noted, thanks. it helps the next one"
+  - "thanks, i'll keep that in mind for the next recap"
+  - "got it. recaps learn from this"
+  - "thank you, that goes into how i write them"
+  - "noted. the next recaps will be better for it"
+  - "thanks for saying. i'm listening"
+  - "appreciated. i'll write the next one with that in mind"
+  - "got it, thanks"
+
+recap.not_votable:
+  - "i can't take a vote on that one anymore. it's too old, or it isn't a recap"
+  - "that recap has aged out of my records, so the vote can't count"
+  - "no vote on that one, sorry: i no longer keep it"
+  - "that one's past voting. try the latest recap"
+  - "i don't have that recap on record anymore"
+  - "too old to vote on. the newer ones still take feedback"
+  - "votes on that one don't count anymore"
+  - "that's not a recap i can take feedback on"
