@@ -1,0 +1,420 @@
+package recaps
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/disgoorg/disgo/discord"
+
+	"github.com/6586x57890143/merlin/internal/core"
+	"github.com/6586x57890143/merlin/internal/core/ui"
+	"github.com/6586x57890143/merlin/internal/voice"
+)
+
+// The prompt improves itself: members' feedback proposes, a blind
+// tournament decides.
+//
+// Every recap carries "useful" and "not useful" and a pick of the
+// highlights that were noise. Once enough has been said, one call rewrites
+// the guild's notes (what makes a good recap here) from the current notes
+// and what was liked and what was noise: the titles of past recaps, read
+// back from Discord, where they are posted for everyone already. Nothing
+// members wrote reaches the reviser, and nothing is stored but the notes.
+// The rewrite is a candidate. On the next recap asked for, the same
+// window, already in memory, is written twice, with the current notes and
+// with the candidate, and a judge who knows neither picks the better
+// without knowing which is which. The winner is posted; the candidate is
+// kept only if it won.
+
+const (
+	// proposeAfter is how much has to be said, votes and noise marks
+	// together, before the notes are rewritten, and proposeEvery the least
+	// time between rewrites.
+	proposeAfter = 5
+	proposeEvery = 24 * time.Hour
+	// playEvery is the least time between tournaments: one costs two calls
+	// more than a recap.
+	playEvery = 24 * time.Hour
+	// lookBack is how far feedback is read back, and lookRecaps how many
+	// recaps of it.
+	lookBack   = 14 * 24 * time.Hour
+	lookRecaps = 10
+	// learnReserve keeps learning to the first half of aimod's day: it is
+	// worth less than a recap, which is worth less than moderation.
+	learnReserve = 0.5
+	notesMax     = 600
+	noteMax      = 140
+	notesLines   = 6
+	learnTokens  = 4000
+
+	voteUp   = "recaps:vote:up"
+	voteDown = "recaps:vote:down"
+	voteMark = "recaps:vote:noise"
+)
+
+// voteSpec is anyone's: a recap is for everyone.
+var voteSpec = core.PermSpec{Tier: core.TierPublic, Action: "recaps.vote"}
+
+// feedback is the controls a posted recap carries.
+func feedback(o outcome) []discord.LayoutComponent {
+	if len(o.recap.highlights) == 0 {
+		return []discord.LayoutComponent{}
+	}
+	rows := []discord.LayoutComponent{ui.Row(
+		ui.Button("Useful", voteUp, discord.ButtonStyleSecondary, false),
+		ui.Button("Not useful", voteDown, discord.ButtonStyleSecondary, false),
+	)}
+	var opts []discord.StringSelectMenuOption
+	for i, h := range o.recap.highlights {
+		opts = append(opts, discord.StringSelectMenuOption{Label: clipRunes(plain(h.title), 100), Value: strconv.Itoa(i)})
+	}
+	s := ui.StringSelect(voteMark, "Mark what was noise", opts, true, false)
+	s.MinValues = new(int)
+	return append(rows, ui.Row(s))
+}
+
+// plain is a title as a select option shows it: markdown escapes and
+// mentions mean nothing there.
+func plain(s string) string {
+	s = strings.NewReplacer(`\*`, "*", `\_`, "_", `\~`, "~", "\\`", "`", `\|`, "|", `\\`, `\`).Replace(s)
+	return strings.TrimSpace(spaceRe.ReplaceAllString(userMention.ReplaceAllString(s, "someone"), " "))
+}
+
+func clipRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-3]) + "..."
+	}
+	return s
+}
+
+// handleVote is a click on a recap's controls.
+func (p *Plugin) handleVote(ctx context.Context, ix *core.Ix, customID string) {
+	c, ok := ix.I.(discord.ComponentInteraction)
+	if !ok {
+		return
+	}
+	msgID := c.Message.ID.String()
+	run, ok, err := p.store.Posted(ctx, ix.GuildID, msgID)
+	if err != nil || !ok {
+		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapFailed, nil))
+		return
+	}
+	var useful *bool
+	var noise []int
+	switch customID {
+	case voteUp, voteDown:
+		v := customID == voteUp
+		useful = &v
+	case voteMark:
+		noise = []int{}
+		for _, s := range ix.Values() {
+			if i, err := strconv.Atoi(s); err == nil && i >= 0 && i < run.Highlights && !slices.Contains(noise, i) {
+				noise = append(noise, i)
+			}
+		}
+	}
+	if err := p.store.Vote(ctx, ix.GuildID, msgID, ix.UserID, useful, noise, p.now()); err != nil {
+		ix.RespondErr("could not save that", err)
+		return
+	}
+	ix.RespondInfo("thanks", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapThanks, nil))
+	p.learn(ix.GuildID)
+}
+
+// learn proposes new notes on its own time, where enough has been said.
+func (p *Plugin) learn(guildID string) {
+	p.mu.Lock()
+	if p.closing || p.learning[guildID] {
+		p.mu.Unlock()
+		return
+	}
+	p.learning[guildID] = true
+	p.wg.Add(1)
+	p.mu.Unlock()
+	go func() {
+		defer func() {
+			p.mu.Lock()
+			delete(p.learning, guildID)
+			p.mu.Unlock()
+			p.wg.Done()
+			if r := recover(); r != nil {
+				p.log.Error("recaps: panic while learning", "guild", guildID, "value", r)
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+		defer cancel()
+		if err := p.propose(ctx, guildID); err != nil {
+			p.log.Info("recaps: notes not proposed", "guild", guildID, "err", err)
+		}
+	}()
+}
+
+// errNotYet is not enough said yet, or too soon since the last rewrite.
+var errNotYet = errors.New("recaps: not enough feedback yet")
+
+// propose rewrites the notes from feedback, as a candidate.
+func (p *Plugin) propose(ctx context.Context, guildID string) error {
+	cfg, err := p.store.Config(ctx, guildID)
+	if err != nil {
+		return err
+	}
+	now := p.now()
+	if !cfg.Enabled || cfg.Candidate != "" || (!cfg.ProposedAt.IsZero() && now.Sub(cfg.ProposedAt) < proposeEvery) {
+		return errNotYet
+	}
+	since := now.Add(-lookBack)
+	for _, t := range []time.Time{cfg.ProposedAt, cfg.RevisedAt} {
+		if t.After(since) {
+			since = t
+		}
+	}
+	vs, err := p.store.Verdicts(ctx, guildID, since)
+	if err != nil {
+		return err
+	}
+	said := 0
+	for _, v := range vs {
+		said += v.Useful + v.NotUseful
+		for _, n := range v.Noise {
+			said += n
+		}
+	}
+	if said < proposeAfter {
+		return errNotYet
+	}
+	var b strings.Builder
+	for i, v := range vs[:min(len(vs), lookRecaps)] {
+		titles := p.titles(v)
+		if len(titles) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "\nrecap %d: %d found it useful, %d did not\n", i+1, v.Useful, v.NotUseful)
+		for j, t := range titles {
+			mark := ""
+			if n := v.Noise[j]; n > 0 {
+				mark = fmt.Sprintf(" [marked noise by %d]", n)
+			}
+			fmt.Fprintf(&b, "- %s%s\n", t, mark)
+		}
+	}
+	if b.Len() == 0 {
+		return errNotYet
+	}
+	current := cfg.Notes
+	if current == "" {
+		current = "(none yet)"
+	}
+	a, err := p.engine.Ask(ctx, guildID, core.Prompt{
+		System: reviseRules, User: "current notes:\n" + current + "\n\nwhat members said of recent recaps:\n" + b.String(),
+		SchemaName: "notes", Schema: notesSchema, MaxTokens: learnTokens, Timeout: callTimeout, Reserve: learnReserve, Brief: true,
+	})
+	p.bookLearning(ctx, guildID, a.Cost)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Notes []string `json:"notes"`
+	}
+	if err := json.Unmarshal([]byte(a.Text), &out); err != nil {
+		return fmt.Errorf("recaps: unreadable notes: %w", err)
+	}
+	notes, err := validNotes(out.Notes)
+	if err != nil {
+		return err
+	}
+	if notes == cfg.Notes {
+		// Nothing to try; wait the full stretch before asking again.
+		return p.store.SetCandidate(ctx, guildID, "", now)
+	}
+	if err := p.store.SetCandidate(ctx, guildID, notes, now); err != nil {
+		return err
+	}
+	p.record(ctx, guildID, core.ActorSystem, "recaps.notes_proposed", "", fmt.Sprintf("notes=%q cost=%q", notes, dollars(a.Cost)))
+	return nil
+}
+
+// titleRe is a highlight's title as the recap embed carries it.
+var titleRe = regexp.MustCompile(`(?m)^\*\*(.+)\*\*$`)
+
+// titles reads a posted recap's highlight titles back from Discord, in
+// order. A recap since deleted says nothing.
+func (p *Plugin) titles(v Verdict) []string {
+	m, err := p.history.GetMessage(core.ID(v.ChannelID), core.ID(v.MessageID))
+	if err != nil || m == nil || len(m.Embeds) == 0 {
+		return nil
+	}
+	var out []string
+	for _, t := range titleRe.FindAllStringSubmatch(m.Embeds[0].Description, -1) {
+		out = append(out, clipRunes(plain(t[1]), noteMax))
+	}
+	return out
+}
+
+const reviseRules = `you keep the notes that steer a discord server's recaps: short rules, in plain lowercase english, about what this server's members want in a recap and what they find noise.
+
+you are shown the current notes and, for recent recaps, how many members found each useful and which highlights they marked as noise.
+
+write the notes again, at most six lines, each one rule under twenty words. keep what still holds, change what feedback contradicts, add what it shows clearly, and drop what nothing supports. rules are about kinds of things (topics, sorts of conversation, length, detail), never about a named person, a specific message or a channel. no ids, no links, no mentions, no quotes from the titles. if feedback shows nothing new, return the current notes unchanged.`
+
+var notesSchema = map[string]any{
+	"type": "object", "additionalProperties": false, "required": []string{"notes"},
+	"properties": map[string]any{"notes": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}},
+}
+
+// badNote is what a note may never carry: an ID, a mention or a link.
+var badNote = regexp.MustCompile(`\d{5,}|<|@|https?:|www\.|\{|\}`)
+
+// validNotes is notes as they are kept, or why they can't be.
+func validNotes(lines []string) (string, error) {
+	var kept []string
+	for _, l := range lines {
+		l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(punctuation.Replace(l)), "-*• "))
+		if l == "" {
+			continue
+		}
+		if badNote.MatchString(l) || len([]rune(l)) > noteMax {
+			return "", fmt.Errorf("recaps: a note carries what notes may not: %q", clipRunes(l, 60))
+		}
+		kept = append(kept, "- "+l)
+	}
+	if len(kept) > notesLines {
+		kept = kept[:notesLines]
+	}
+	notes := strings.Join(kept, "\n")
+	if len(notes) > notesMax {
+		return "", errors.New("recaps: notes too long")
+	}
+	return notes, nil
+}
+
+// bookLearning books a learning call's cost.
+func (p *Plugin) bookLearning(ctx context.Context, guildID string, cost float64) {
+	if cost <= 0 {
+		return
+	}
+	if err := p.store.AddRun(context.WithoutCancel(ctx), Run{GuildID: guildID, CreatedAt: p.now(), Tier: "learning", Cost: cost}); err != nil {
+		p.log.Error("recaps: book learning", "guild", guildID, "err", err)
+	}
+}
+
+const judgeRules = `you judge two recaps of the same discord conversations, a and b, written for members who were away. you are shown the conversations and both recaps.
+
+the better recap: says what actually happened and was talked about, accurately; covers what the room engaged with most; leaves out small talk and noise; groups by topic; reads plainly; is as long as what happened deserves. made-up content, or anything the conversations don't support, loses outright.
+
+answer which is better, or "same" if neither is clearly better, with one sentence why.`
+
+var judgeSchema = map[string]any{
+	"type": "object", "additionalProperties": false, "required": []string{"better", "why"},
+	"properties": map[string]any{
+		"better": map[string]any{"type": "string", "enum": []string{"a", "b", "same"}},
+		"why":    map[string]any{"type": "string"},
+	},
+}
+
+// tournament writes the window again with the candidate notes and has a
+// blind judge pick between that and champ, the recap written with the
+// current notes. It returns the winner and what the extra calls cost; on
+// any failure the champion stands and the candidate waits.
+func (p *Plugin) tournament(ctx context.Context, guildID string, cfg Config, o *outcome, pk packed, champ string) string {
+	now := p.now()
+	defer func() {
+		// Whatever happened, not again today.
+		if err := p.store.Played(context.WithoutCancel(ctx), guildID, now); err != nil {
+			p.log.Error("recaps: mark played", "guild", guildID, "err", err)
+		}
+	}()
+	q := prompt(o.plan, pk, cfg.Focus, cfg.Candidate)
+	q.Reserve = learnReserve
+	rival, err := p.engine.Ask(ctx, guildID, q)
+	o.cost, o.learning = o.cost+rival.Cost, o.learning+rival.Cost
+	if err != nil {
+		return champ
+	}
+	if _, err := parse(rival.Text, pk, o.plan.tier.highlights); err != nil {
+		return champ
+	}
+	// Which is a is a coin's toss: a judge leans to what it reads first.
+	first, second, rivalFirst := champ, rival.Text, p.coin()
+	if rivalFirst {
+		first, second = rival.Text, champ
+	}
+	j, err := p.engine.Ask(ctx, guildID, core.Prompt{
+		System: judgeRules, User: "the conversations:\n" + pk.text + "\n\nrecap a:\n" + first + "\n\nrecap b:\n" + second,
+		SchemaName: "verdict", Schema: judgeSchema, MaxTokens: learnTokens, Timeout: callTimeout, Reserve: learnReserve, Brief: true,
+	})
+	o.cost, o.learning = o.cost+j.Cost, o.learning+j.Cost
+	if err != nil {
+		return champ
+	}
+	var v struct{ Better, Why string }
+	if err := json.Unmarshal([]byte(j.Text), &v); err != nil {
+		return champ
+	}
+	won := (v.Better == "a" && rivalFirst) || (v.Better == "b" && !rivalFirst)
+	if err := p.store.Settle(context.WithoutCancel(ctx), guildID, cfg.Candidate, won, now); err != nil {
+		p.log.Error("recaps: settle", "guild", guildID, "err", err)
+		return champ
+	}
+	why := clipRunes(strings.TrimSpace(punctuation.Replace(v.Why)), 200)
+	if won {
+		p.record(ctx, guildID, core.ActorSystem, "recaps.notes_revised", fmt.Sprintf("%q", cfg.Notes), fmt.Sprintf("notes=%q reason=%q", cfg.Candidate, why))
+		return rival.Text
+	}
+	p.record(ctx, guildID, core.ActorSystem, "recaps.notes_kept", "", fmt.Sprintf("candidate=%q reason=%q", cfg.Candidate, why))
+	return champ
+}
+
+// due is whether a candidate waits and a tournament may run now.
+func (p *Plugin) due(ctx context.Context, guildID string, cfg Config) bool {
+	if cfg.Candidate == "" || (!cfg.TournamentAt.IsZero() && p.now().Sub(cfg.TournamentAt) < playEvery) {
+		return false
+	}
+	spent, limit, ok := p.engine.Budget(ctx, guildID)
+	return ok && spent < limit*learnReserve
+}
+
+// teach tells aimod's lent triage which of the weak messages sent were
+// worth it: the ones a highlight rests on. Weights only, as there.
+func (p *Plugin) teach(ctx context.Context, guildID string, pk packed, r recap) {
+	cited := map[string]bool{}
+	for _, h := range r.highlights {
+		for _, m := range h.links {
+			cited[m.id] = true
+		}
+	}
+	n := 0
+	for _, m := range pk.refs {
+		if !weak(m) {
+			continue
+		}
+		if n++; n > teachMax {
+			return
+		}
+		p.engine.Teach(ctx, guildID, p.Name(), m.text, cited[m.id])
+	}
+}
+
+// teachMax bounds what one recap teaches.
+const teachMax = 100
+
+// weak is a message only words keep: no reactions, no answers, short. The
+// lent triage judges only these, so no amount of mislearning drops what the
+// room took up.
+func weak(m message) bool {
+	return m.reactions == 0 && m.replies == 0 && m.words < 8
+}
+
+// prefilter drops the weak messages the lent triage says are like the ones
+// no recap ever rested on.
+func (p *Plugin) prefilter(ctx context.Context, guildID string, ms []message) []message {
+	return slices.DeleteFunc(ms, func(m message) bool {
+		return weak(m) && p.engine.Unlike(ctx, guildID, p.Name(), m.text)
+	})
+}

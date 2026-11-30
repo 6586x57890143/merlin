@@ -60,11 +60,15 @@ var schema = map[string]any{
 }
 
 // prompt is the call for one window. focus is the admins' word on what
-// this server cares about.
-func prompt(p plan, pk packed, focus string) core.Prompt {
+// this server cares about, and notes what members' feedback has taught
+// (improve.go): model-written rules, never member text.
+func prompt(p plan, pk packed, focus, notes string) core.Prompt {
 	sys := rules
 	if focus = strings.TrimSpace(focus); focus != "" {
 		sys += "\n\nwhat this server's admins say it cares about most:\n" + focus
+	}
+	if notes = strings.TrimSpace(notes); notes != "" {
+		sys += "\n\nwhat this server's members have said they want from a recap:\n" + notes
 	}
 	user := fmt.Sprintf("the last %d hours. write at most %d highlights, %s.\n\n%s",
 		int(p.window.Hours()), p.tier.highlights, p.tier.detail, pk.text)

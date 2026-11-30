@@ -34,6 +34,8 @@ type outcome struct {
 	partial bool
 	recap   recap
 	cost    float64
+	// learning is the part of cost a tournament spent.
+	learning float64
 }
 
 // compose reads the window, as far as whoever reads dest may see it, sifts
@@ -45,7 +47,7 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	if err != nil {
 		return err
 	}
-	kept := sift(rd.messages, cfg.OptOutUserIDs)
+	kept := p.prefilter(ctx, guildID, sift(rd.messages, cfg.OptOutUserIDs))
 	o.plan, o.read, o.partial = choose(kept, now), rd.read, rd.partial
 	if o.plan.tier == quiet {
 		// "Nothing happened" is said only of a window read to the end, and
@@ -57,12 +59,16 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	}
 	pk := pack(o.plan, rd.names, cfg.OptOutUserIDs)
 	o.sent = pk.sent
-	a, err := p.engine.Ask(ctx, guildID, prompt(o.plan, pk, cfg.Focus))
+	a, err := p.engine.Ask(ctx, guildID, prompt(o.plan, pk, cfg.Focus, cfg.Notes))
 	o.cost = a.Cost
 	if err != nil {
 		return err
 	}
-	r, err := parse(a.Text, pk, o.plan.tier.highlights)
+	text := a.Text
+	if _, err := parse(text, pk, o.plan.tier.highlights); err == nil && p.due(ctx, guildID, cfg) {
+		text = p.tournament(ctx, guildID, cfg, o, pk, text)
+	}
+	r, err := parse(text, pk, o.plan.tier.highlights)
 	if err != nil {
 		return err
 	}
@@ -75,6 +81,7 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	if len(o.recap.highlights) == 0 && (o.recap.offered > 0 || o.partial) {
 		return errUnusable
 	}
+	p.teach(ctx, guildID, pk, o.recap)
 	return nil
 }
 
@@ -113,7 +120,7 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		p.failed(ix, o, err)
 		return
 	}
-	id, err := ix.FollowUpEmbedPosted(p.embed(ctx, ix.GuildID, o), []discord.LayoutComponent{})
+	id, err := ix.FollowUpEmbedPosted(p.embed(ctx, ix.GuildID, o), feedback(o))
 	if err != nil {
 		// Never leave the channel a "thinking" placeholder.
 		p.failed(ix, o, err)
@@ -194,7 +201,11 @@ func (p *Plugin) embed(ctx context.Context, guildID string, o outcome) discord.E
 
 // footer is what one recap read and what it cost.
 func footer(o outcome) string {
-	s := fmt.Sprintf("recaps · cost %s · %s read, %s kept, %s sent · %s", dollars(o.cost),
+	cost := dollars(o.cost)
+	if o.learning > 0 {
+		cost += " (" + dollars(o.learning) + " of it learning)"
+	}
+	s := fmt.Sprintf("recaps · cost %s · %s read, %s kept, %s sent · %s", cost,
 		count(o.read), count(o.plan.kept), count(o.sent), o.plan.tier.name)
 	if o.partial {
 		s += " · partly read"

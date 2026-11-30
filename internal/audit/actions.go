@@ -137,6 +137,10 @@ var actions = map[string]meta{
 	"recaps.fresh_set":        {title: "Recaps: fresh window changed", color: core.ColorInfo},
 	"recaps.focus_set":        {title: "Recaps: focus changed", color: core.ColorWarning},
 	"recaps.optout_changed":   {title: "Recaps: member opt-out changed", color: core.ColorInfo},
+	"recaps.notes_proposed":   {title: "Recaps: notes rewritten from feedback", color: core.ColorInfo},
+	"recaps.notes_revised":    {title: "Recaps: new notes won", color: core.ColorWarning},
+	"recaps.notes_kept":       {title: "Recaps: notes kept", color: core.ColorInfo},
+	"recaps.notes_reset":      {title: "Recaps: notes reset", color: core.ColorWarning},
 
 	// internal/plugins/rapsheet. A ban and a kick are the two things here
 	// with no undo on Discord's side, so they read as errors; everything

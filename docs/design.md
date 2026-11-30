@@ -896,6 +896,8 @@ On request, what happened over the last day: topics, discussions, who was in the
 
 **The cost is on every recap.** The point of a recap is a running cost somebody can see, so the footer says what each one cost and what it read, kept and sent, and the panel adds them up. A call that failed is still booked: the money was spent.
 
+**Feedback proposes, a tournament decides.** A prompt that edits itself from votes drifts toward whoever votes most, and a model asked to improve a prompt always changes something and always says it is better. So feedback only writes a candidate, and the candidate has to beat the notes in use on a real window, judged blind and in random order, with the judge shown neither set of notes. It runs on the next recap someone asks for, because that window is already in memory and paid for once: the tournament costs a second recap and a judgement, once a day at most, under half of aimod's budget. dragoman's guides improve the same way on fixed sentences; recaps can't, since what makes a recap good is the server's own conversation, and keeping members' words to test on is what this plugin refuses to do. What the reviser sees is the recaps themselves, read back from the channel where they are posted for everyone already, with counts of useful, not useful and noise. Notes are short rules about kinds of things, checked to carry no IDs, mentions or links, and an admin can see and reset them.
+
 ### The browser lab (`cmd/lab`, `internal/lab`, `web/lab`)
 
 merlin's own packages compiled to WebAssembly, so two of this codebase's

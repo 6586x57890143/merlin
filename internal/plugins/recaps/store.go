@@ -24,6 +24,19 @@ type Config struct {
 	OptOutUserIDs []string
 	Focus         string
 	FreshMinutes  int
+	// Notes are what feedback has taught, in the prompt of every recap, and
+	// Candidate a rewrite of them waiting to compete (improve.go).
+	Notes, Candidate string
+	// RevisedAt, ProposedAt and TournamentAt are zero for never.
+	RevisedAt, ProposedAt, TournamentAt time.Time
+}
+
+// Verdict is what members said of one posted recap.
+type Verdict struct {
+	ChannelID, MessageID string
+	Useful, NotUseful    int
+	// Noise is how many marked each highlight, by position.
+	Noise map[int]int
 }
 
 // Run is one recap: counts and cost, never words. A call that posted
@@ -55,6 +68,20 @@ type Store interface {
 	Latest(ctx context.Context, guildID, channelID string) (Run, bool, error)
 	// SpentSince counts every run since, posted or not.
 	SpentSince(ctx context.Context, guildID string, since time.Time) (Spend, error)
+	// Posted is the recap posted as messageID, if it is one.
+	Posted(ctx context.Context, guildID, messageID string) (Run, bool, error)
+	// Vote records a member's word on a recap: useful when non-nil, noise
+	// when non-nil, the other left as it was.
+	Vote(ctx context.Context, guildID, messageID, userID string, useful *bool, noise []int, at time.Time) error
+	// Verdicts are what members said since, recap by recap, newest first.
+	Verdicts(ctx context.Context, guildID string, since time.Time) ([]Verdict, error)
+	SetCandidate(ctx context.Context, guildID, notes string, at time.Time) error
+	// Settle ends candidate's tournament: adopted or dropped. It does
+	// nothing if the candidate is no longer the one that competed.
+	Settle(ctx context.Context, guildID, candidate string, adopt bool, at time.Time) error
+	// Played notes a tournament that settled nothing.
+	Played(ctx context.Context, guildID string, at time.Time) error
+	ResetNotes(ctx context.Context, guildID string) error
 	// PruneBefore is audit.Pruner.
 	PruneBefore(ctx context.Context, cutoff time.Time) (int64, error)
 }
@@ -65,13 +92,23 @@ func NewPostgresStore(pool *pgxpool.Pool) Store { return &pgStore{pool: pool} }
 
 func (s *pgStore) Config(ctx context.Context, guildID string) (Config, error) {
 	c := Config{FreshMinutes: defaultFresh}
-	err := s.pool.QueryRow(ctx, `SELECT enabled, exempt_channel_ids, opt_out_user_ids, focus, fresh_minutes FROM recaps_config WHERE guild_id = $1`, guildID).
-		Scan(&c.Enabled, &c.ExemptChannelIDs, &c.OptOutUserIDs, &c.Focus, &c.FreshMinutes)
+	var revised, proposed, played *time.Time
+	err := s.pool.QueryRow(ctx, `SELECT enabled, exempt_channel_ids, opt_out_user_ids, focus, fresh_minutes, notes, candidate_notes,
+		notes_revised_at, proposed_at, tournament_at FROM recaps_config WHERE guild_id = $1`, guildID).
+		Scan(&c.Enabled, &c.ExemptChannelIDs, &c.OptOutUserIDs, &c.Focus, &c.FreshMinutes, &c.Notes, &c.Candidate, &revised, &proposed, &played)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Config{FreshMinutes: defaultFresh}, nil
 	}
 	if err != nil {
 		return Config{}, fmt.Errorf("recaps store: read config: %w", err)
+	}
+	for _, t := range []struct {
+		from *time.Time
+		to   *time.Time
+	}{{revised, &c.RevisedAt}, {proposed, &c.ProposedAt}, {played, &c.TournamentAt}} {
+		if t.from != nil {
+			*t.to = t.from.UTC()
+		}
 	}
 	return c, nil
 }
@@ -158,5 +195,110 @@ func (s *pgStore) PruneBefore(ctx context.Context, cutoff time.Time) (int64, err
 	if err != nil {
 		return 0, fmt.Errorf("recaps store: prune: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	votes, err := s.pool.Exec(ctx, `DELETE FROM recaps_feedback WHERE at < $1`, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("recaps store: prune feedback: %w", err)
+	}
+	return tag.RowsAffected() + votes.RowsAffected(), nil
+}
+
+func (s *pgStore) Posted(ctx context.Context, guildID, messageID string) (Run, bool, error) {
+	r := Run{GuildID: guildID, MessageID: messageID}
+	err := s.pool.QueryRow(ctx, `SELECT channel_id, created_at, highlights FROM recaps_runs WHERE guild_id = $1 AND message_id = $2`,
+		guildID, messageID).Scan(&r.ChannelID, &r.CreatedAt, &r.Highlights)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Run{}, false, nil
+	}
+	if err != nil {
+		return Run{}, false, fmt.Errorf("recaps store: posted: %w", err)
+	}
+	return r, true, nil
+}
+
+func (s *pgStore) Vote(ctx context.Context, guildID, messageID, userID string, useful *bool, noise []int, at time.Time) error {
+	if noise == nil && useful == nil {
+		return nil
+	}
+	n := noise
+	if n == nil {
+		n = []int{}
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO recaps_feedback AS f (guild_id, message_id, user_id, useful, noise, at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (guild_id, message_id, user_id) DO UPDATE SET
+			useful = COALESCE(EXCLUDED.useful, f.useful),
+			noise = CASE WHEN $7 THEN EXCLUDED.noise ELSE f.noise END,
+			at = EXCLUDED.at`, guildID, messageID, userID, useful, n, at, noise != nil); err != nil {
+		return fmt.Errorf("recaps store: vote: %w", err)
+	}
+	return nil
+}
+
+func (s *pgStore) Verdicts(ctx context.Context, guildID string, since time.Time) ([]Verdict, error) {
+	rows, err := s.pool.Query(ctx, `SELECT r.channel_id, f.message_id, f.useful, f.noise FROM recaps_feedback f
+		JOIN recaps_runs r ON r.guild_id = f.guild_id AND r.message_id = f.message_id
+		WHERE f.guild_id = $1 AND f.at >= $2 ORDER BY r.created_at DESC`, guildID, since)
+	if err != nil {
+		return nil, fmt.Errorf("recaps store: verdicts: %w", err)
+	}
+	var out []Verdict
+	at := map[string]int{}
+	var channel, message string
+	var useful *bool
+	var noise []int32
+	if _, err := pgx.ForEachRow(rows, []any{&channel, &message, &useful, &noise}, func() error {
+		i, ok := at[message]
+		if !ok {
+			i = len(out)
+			at[message] = i
+			out = append(out, Verdict{ChannelID: channel, MessageID: message, Noise: map[int]int{}})
+		}
+		v := &out[i]
+		if useful != nil && *useful {
+			v.Useful++
+		} else if useful != nil {
+			v.NotUseful++
+		}
+		for _, n := range noise {
+			v.Noise[int(n)]++
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("recaps store: verdicts: %w", err)
+	}
+	return out, nil
+}
+
+func (s *pgStore) SetCandidate(ctx context.Context, guildID, notes string, at time.Time) error {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO recaps_config (guild_id, candidate_notes, proposed_at) VALUES ($1, $2, $3)
+		ON CONFLICT (guild_id) DO UPDATE SET candidate_notes = EXCLUDED.candidate_notes, proposed_at = EXCLUDED.proposed_at`,
+		guildID, notes, at); err != nil {
+		return fmt.Errorf("recaps store: set candidate: %w", err)
+	}
+	return nil
+}
+
+func (s *pgStore) Settle(ctx context.Context, guildID, candidate string, adopt bool, at time.Time) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE recaps_config SET
+			notes = CASE WHEN $3 THEN candidate_notes ELSE notes END,
+			notes_revised_at = CASE WHEN $3 THEN $4 ELSE notes_revised_at END,
+			candidate_notes = '', tournament_at = $4
+		WHERE guild_id = $1 AND candidate_notes = $2`, guildID, candidate, adopt, at); err != nil {
+		return fmt.Errorf("recaps store: settle: %w", err)
+	}
+	return nil
+}
+
+func (s *pgStore) ResetNotes(ctx context.Context, guildID string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE recaps_config SET notes = '', candidate_notes = '' WHERE guild_id = $1`, guildID); err != nil {
+		return fmt.Errorf("recaps store: reset notes: %w", err)
+	}
+	return nil
+}
+
+func (s *pgStore) Played(ctx context.Context, guildID string, at time.Time) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE recaps_config SET tournament_at = $2 WHERE guild_id = $1`, guildID, at); err != nil {
+		return fmt.Errorf("recaps store: played: %w", err)
+	}
+	return nil
 }

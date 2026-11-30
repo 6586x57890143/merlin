@@ -12,6 +12,7 @@ package recaps
 import (
 	"context"
 	"log/slog"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -30,6 +31,10 @@ type Engine interface {
 	// Publishable is text as it would be reposted in a guild, or "".
 	Publishable(ctx context.Context, guildID, text string) (string, error)
 	Budget(ctx context.Context, guildID string) (spent, limit float64, ok bool)
+	// Unlike reports whether text is like what use has been taught isn't
+	// worth a call, and Teach teaches it (aimod's lent triage).
+	Unlike(ctx context.Context, guildID, use, text string) bool
+	Teach(ctx context.Context, guildID, use, text string, worth bool)
 }
 
 // History is the slice of disgo's REST client a recap reads with.
@@ -39,6 +44,7 @@ type History interface {
 	GetPublicArchivedThreads(channelID snowflake.ID, before time.Time, limit int, opts ...rest.RequestOpt) (*discord.GetThreads, error)
 	GetRoles(guildID snowflake.ID, opts ...rest.RequestOpt) ([]discord.Role, error)
 	GetChannel(channelID snowflake.ID, opts ...rest.RequestOpt) (discord.Channel, error)
+	GetMessage(channelID, messageID snowflake.ID, opts ...rest.RequestOpt) (*discord.Message, error)
 	GetMessages(channelID, around, before, after snowflake.ID, limit int, opts ...rest.RequestOpt) ([]discord.Message, error)
 }
 
@@ -78,6 +84,10 @@ type Plugin struct {
 	writing map[string]bool
 	// askers is when each member last started a recap, by guild:user.
 	askers map[string]time.Time
+	// learning is the guilds whose notes are being rewritten.
+	learning map[string]bool
+	// coin decides which of a tournament's two recaps the judge reads first.
+	coin func() bool
 }
 
 // New makes the plugin. scanning is whether Discord sends message content;
@@ -86,7 +96,8 @@ func New(store Store, engine Engine, gate Gate, memberRole func(guildID string) 
 	return &Plugin{
 		store: store, engine: engine, gate: gate, memberRole: memberRole, speaker: speaker, scanning: scanning,
 		now:     func() time.Time { return time.Now().UTC() },
-		writing: map[string]bool{}, askers: map[string]time.Time{},
+		writing: map[string]bool{}, askers: map[string]time.Time{}, learning: map[string]bool{},
+		coin: func() bool { return rand.IntN(2) == 0 },
 	}
 }
 
@@ -175,6 +186,6 @@ func (p *Plugin) Help() core.Help {
 	return core.Help{
 		Title: "Recaps",
 		Line:  "what happened here while you were away",
-		About: "`/recap show` has me read the last twelve to twenty four hours of the channels everyone can see and post what mattered: the topics, the discussions and who was in them, with the small talk left out. a busy day gets more words, a quiet one gets a line. asking again soon after shows you the last one for free. i keep nothing anybody wrote, only counts and what each recap cost, which is on every recap. `/recap opt-out` leaves your messages out of them. admins turn it on and pick channels to leave out at `/recap settings`; it runs on ai moderation's key and budget.",
+		About: "`/recap show` has me read the last twelve to twenty four hours of the channels everyone can see and post what mattered: the topics, the discussions and who was in them, with the small talk left out. a busy day gets more words, a quiet one gets a line. asking again soon after shows you the last one for free. mark a recap useful or not, or pick what was noise, and i learn what this server wants: feedback rewrites my notes, and a rewrite is only kept if it beats the old ones in a blind comparison. i keep nothing anybody wrote, only counts, votes and what each recap cost, which is on every recap. `/recap opt-out` leaves your messages out of them. admins turn it on and pick channels to leave out at `/recap settings`; it runs on ai moderation's key and budget.",
 	}
 }

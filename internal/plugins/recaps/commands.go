@@ -63,6 +63,7 @@ func (p *Plugin) registerCommands() {
 	p.commands.HandleIx("recap", "opt-out", core.PermSpec{Tier: core.TierPublic}, p.handleOptOut)
 	p.commands.HandleComponentIx(p.Name(), panelSet, configureSpec, p.handlePanelSet)
 	p.commands.HandleModalIx(p.Name(), formFocus, configureSpec, p.handleFocusForm)
+	p.commands.HandleComponentIx(p.Name(), "recaps:vote:", voteSpec, p.handleVote)
 }
 
 // handleShow posts a recap, or shows the last one where it is still fresh.
@@ -175,6 +176,8 @@ func (p *Plugin) panel(ctx context.Context, ix *core.Ix, note string) core.Panel
 		ui.Text("**Fresh for**: asking again sooner shows the last recap, at no cost."),
 		ui.Row(freshPicker(cfg.FreshMinutes, !canSet)),
 		ui.Switch("**Focus**\n-# "+focus, ui.Button("Edit", panelSet+"focus", discord.ButtonStyleSecondary, !canSet)),
+		ui.Switch("**Learned from members**\n"+notesText(cfg),
+			ui.Button("Reset", panelSet+"reset", discord.ButtonStyleDanger, !canSet || (cfg.Notes == "" && cfg.Candidate == ""))),
 	}
 	return pn
 }
@@ -250,6 +253,8 @@ func (p *Plugin) handlePanelSet(ctx context.Context, ix *core.Ix, customID strin
 		note = p.setExempt(ctx, ix)
 	case "fresh":
 		note = p.setFresh(ctx, ix, ix.FirstValue())
+	case "reset":
+		note = p.resetNotes(ctx, ix)
 	case "focus":
 		cfg, err := p.store.Config(ctx, ix.GuildID)
 		if err != nil {
@@ -385,4 +390,31 @@ func (p *Plugin) asked(guildID, userID string) {
 		}
 	}
 	p.askers[guildID+":"+userID] = now
+}
+
+// notesText is what feedback has taught, and what waits to compete.
+func notesText(cfg Config) string {
+	s := "-# Nothing yet: members' useful and noise marks on recaps rewrite these, and a rewrite is kept only if it wins a blind comparison."
+	if cfg.Notes != "" {
+		s = cfg.Notes
+		if !cfg.RevisedAt.IsZero() {
+			s += fmt.Sprintf("\n-# since <t:%d:R>", cfg.RevisedAt.Unix())
+		}
+	}
+	if cfg.Candidate != "" {
+		s += "\n-# A rewrite waits to compete on the next recap."
+	}
+	return s
+}
+
+func (p *Plugin) resetNotes(ctx context.Context, ix *core.Ix) string {
+	cfg, err := p.store.Config(ctx, ix.GuildID)
+	if err != nil {
+		return fmt.Sprintf("✗ The settings could not be read: %v", err)
+	}
+	if err := p.store.ResetNotes(ctx, ix.GuildID); err != nil {
+		return fmt.Sprintf("✗ Not saved: %v", err)
+	}
+	p.record(ctx, ix.GuildID, ix.UserID, "recaps.notes_reset", fmt.Sprintf("%q", cfg.Notes), "")
+	return "✓ Notes cleared. Recaps start learning again from the next feedback."
 }

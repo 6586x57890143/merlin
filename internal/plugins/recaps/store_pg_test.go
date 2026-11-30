@@ -72,6 +72,54 @@ func TestPostgresStore(t *testing.T) {
 	if sp.Recaps != 1 || sp.Calls != 2 || sp.Cost < 0.0299 || sp.Cost > 0.0301 {
 		t.Fatalf("spend %+v", sp)
 	}
+	// Feedback: one row a member, useful and noise kept apart.
+	if r, has, err := s.Posted(ctx, g, "m1"); err != nil || !has || r.ChannelID != "c" || r.Highlights != 3 {
+		t.Fatalf("posted %+v %v %v", r, has, err)
+	}
+	if _, has, _ := s.Posted(ctx, g, "nope"); has {
+		t.Fatal("a message that is no recap is one")
+	}
+	yes, no := true, false
+	ok(s.Vote(ctx, g, "m1", "u1", &yes, nil, day))
+	ok(s.Vote(ctx, g, "m1", "u1", nil, []int{0, 2}, day))
+	ok(s.Vote(ctx, g, "m1", "u1", &no, nil, day))
+	ok(s.Vote(ctx, g, "m1", "u2", nil, []int{2}, day))
+	ok(s.Vote(ctx, g, "m1", "u3", nil, nil, day))
+	vs, err := s.Verdicts(ctx, g, day.Add(-time.Hour))
+	ok(err)
+	if len(vs) != 1 || vs[0].ChannelID != "c" || vs[0].Useful != 0 || vs[0].NotUseful != 1 || vs[0].Noise[0] != 1 || vs[0].Noise[2] != 2 {
+		t.Fatalf("verdicts %+v", vs)
+	}
+	// Notes: proposed, settled only for the candidate that competed, reset.
+	ok(s.SetCandidate(ctx, g, "- a", day))
+	ok(s.Settle(ctx, g, "- other", true, day))
+	c, err = s.Config(ctx, g)
+	ok(err)
+	if c.Candidate != "- a" || c.Notes != "" || !c.ProposedAt.Equal(day) {
+		t.Fatalf("a stale settle took: %+v", c)
+	}
+	ok(s.Settle(ctx, g, "- a", true, day))
+	c, err = s.Config(ctx, g)
+	ok(err)
+	if c.Notes != "- a" || c.Candidate != "" || !c.RevisedAt.Equal(day) || !c.TournamentAt.Equal(day) {
+		t.Fatalf("settled %+v", c)
+	}
+	ok(s.SetCandidate(ctx, g, "- b", day))
+	ok(s.Settle(ctx, g, "- b", false, day.Add(time.Hour)))
+	ok(s.Played(ctx, g, day.Add(2*time.Hour)))
+	c, err = s.Config(ctx, g)
+	ok(err)
+	if c.Notes != "- a" || c.Candidate != "" || !c.TournamentAt.Equal(day.Add(2*time.Hour)) {
+		t.Fatalf("lost %+v", c)
+	}
+	ok(s.ResetNotes(ctx, g))
+	if c, _ = s.Config(ctx, g); c.Notes != "" {
+		t.Fatalf("reset %+v", c)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM recaps_feedback WHERE guild_id = $1`, g); err != nil {
+		t.Fatal(err)
+	}
+
 	n, err := s.PruneBefore(ctx, day.Add(-24*time.Hour))
 	ok(err)
 	if n < 1 {

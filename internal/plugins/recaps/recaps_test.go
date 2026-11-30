@@ -37,10 +37,16 @@ var now = time.Date(2026, 11, 30, 18, 0, 0, 0, time.UTC)
 
 // memStore is Store in memory.
 type memStore struct {
-	mu   sync.Mutex
-	cfg  Config
-	runs []Run
-	err  error
+	mu    sync.Mutex
+	cfg   Config
+	runs  []Run
+	votes map[string]map[string]vote // message ID -> user ID
+	err   error
+}
+
+type vote struct {
+	useful *bool
+	noise  []int
 }
 
 func (s *memStore) Config(context.Context, string) (Config, error) {
@@ -127,13 +133,21 @@ type fakeEngine struct {
 	cost    float64
 	prompts []core.Prompt
 	noKey   bool
+	// outs are answers by call, used before out.
+	outs   []string
+	skip   bool
+	taught map[string]bool
 }
 
 func (e *fakeEngine) Ask(_ context.Context, _ string, q core.Prompt) (core.Answer, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.prompts = append(e.prompts, q)
-	return core.Answer{Text: e.out, Cost: e.cost}, e.err
+	out := e.out
+	if len(e.outs) > 0 {
+		out, e.outs = e.outs[0], e.outs[1:]
+	}
+	return core.Answer{Text: out, Cost: e.cost}, e.err
 }
 
 func (e *fakeEngine) Publishable(_ context.Context, _, text string) (string, error) {
@@ -162,6 +176,7 @@ type fakeHistory struct {
 	channels []discord.GuildChannel
 	threads  []discord.GuildThread
 	archived []discord.GuildThread
+	posted   map[snowflake.ID]string // recap message -> description
 	roles    []discord.Role
 	messages map[snowflake.ID][]discord.Message // newest first
 	asked    []snowflake.ID
