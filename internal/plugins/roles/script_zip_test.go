@@ -1,0 +1,496 @@
+package roles
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"image/gif"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/disgoorg/disgo/discord"
+
+	"github.com/6586x57890143/merlin/internal/core"
+	"github.com/6586x57890143/merlin/internal/scheduler"
+)
+
+// --- fakes ---
+
+type fakeZipStore struct {
+	mu       sync.Mutex
+	cfg      map[string]ZipConfig
+	unzipped map[string]time.Time // guild:user
+	err      error
+}
+
+func newFakeZipStore() *fakeZipStore {
+	return &fakeZipStore{cfg: map[string]ZipConfig{}, unzipped: map[string]time.Time{}}
+}
+
+func (f *fakeZipStore) ZipConfig(_ context.Context, g string) (ZipConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return ZipConfig{}, f.err
+	}
+	c, ok := f.cfg[g]
+	if !ok {
+		c.InactiveDays = defaultInactiveDays
+	}
+	return c, nil
+}
+
+func (f *fakeZipStore) update(g string, fn func(*ZipConfig)) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.cfg[g]
+	if !ok {
+		c.InactiveDays = defaultInactiveDays
+	}
+	fn(&c)
+	f.cfg[g] = c
+	return nil
+}
+
+func (f *fakeZipStore) SetZipSource(_ context.Context, g, id string) error {
+	return f.update(g, func(c *ZipConfig) { c.SourceRoleID = id })
+}
+func (f *fakeZipStore) SetZipCopy(_ context.Context, g, id string) error {
+	return f.update(g, func(c *ZipConfig) { c.CopyRoleID = id })
+}
+func (f *fakeZipStore) SetZipDays(_ context.Context, g string, d int) error {
+	return f.update(g, func(c *ZipConfig) { c.InactiveDays = d })
+}
+func (f *fakeZipStore) FinishRezip(_ context.Context, g string, at time.Time, n int) error {
+	return f.update(g, func(c *ZipConfig) { c.LastRunAt, c.LastZipped = &at, n })
+}
+func (f *fakeZipStore) MarkUnzipped(_ context.Context, g, u string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unzipped[g+":"+u] = at
+	return nil
+}
+func (f *fakeZipStore) UnzippedSince(_ context.Context, g string, since time.Time) (map[string]bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]bool{}
+	for k, at := range f.unzipped {
+		if gg, u, _ := strings.Cut(k, ":"); gg == g && !at.Before(since) {
+			out[u] = true
+		}
+	}
+	return out, nil
+}
+func (f *fakeZipStore) PruneUnzipped(context.Context, time.Time) error { return nil }
+
+type fakeActivity struct {
+	active   map[string]bool
+	counting time.Time
+	err      error
+}
+
+func (f *fakeActivity) Active(context.Context, string, time.Time) (map[string]bool, time.Time, error) {
+	return f.active, f.counting, f.err
+}
+
+// --- fixture ---
+
+const (
+	zg      = "7000001"
+	human   = "7000350"
+	ziploc  = "7000360"
+	zipRoom = "7000611"
+	general = "7000612"
+)
+
+// rezipNow is a Monday a minute after the rezippening.
+var rezipNow = time.Date(2026, 1, 5, 5, 31, 0, 0, time.UTC)
+
+func zipFixture(t *testing.T) (*Plugin, *fakeOps, *fakeStore, *fakeAudit, *fakePerms, *fakeZipStore, *fakeActivity, *fakeScripts) {
+	t.Helper()
+	ops, store, settings, audit, perms, sched := newFakeOps(), newFakeStore(), newFakeSettings(), newFakeAudit(), newFakePerms(), newFakeScheduler()
+	settings.memberRole[zg] = human
+	ops.roles[zg] = []*frole{{ID: human, Name: "Human"}, {ID: ziploc, Name: "A Ziploc Bag", Color: 0x9fd3e6}, {ID: "7000302", Name: "artist"}}
+	// The bag sees one room; Human sees general, which the bag is denied.
+	ops.channel[zipRoom] = &fch{ID: zipRoom, GuildID: zg, Type: discord.ChannelTypeGuildText, PermissionOverwrites: []*fow{
+		{ID: ziploc, Type: discord.PermissionOverwriteTypeRole, Allow: discord.PermissionViewChannel | discord.PermissionSendMessages},
+	}}
+	ops.channel[general] = &fch{ID: general, GuildID: zg, Type: discord.ChannelTypeGuildText, PermissionOverwrites: []*fow{
+		{ID: ziploc, Type: discord.PermissionOverwriteTypeRole, Deny: discord.PermissionViewChannel},
+		{ID: human, Type: discord.PermissionOverwriteTypeRole, Allow: discord.PermissionViewChannel},
+	}}
+	p := newTestPlugin(ops, store, settings, audit, perms, sched)
+	p.now = func() time.Time { return rezipNow }
+	scripts := newFakeScripts()
+	scripts.on[zg+":"+scriptZip] = true
+	p.scripts = scripts
+	zs := newFakeZipStore()
+	act := &fakeActivity{active: map[string]bool{"7000150": true}, counting: rezipNow.AddDate(0, -1, 0)}
+	p.WithZip(zs, act)
+	return p, ops, store, audit, perms, zs, act, scripts
+}
+
+func longAgo() time.Time { return rezipNow.AddDate(0, -2, 0) }
+
+func holds(t *testing.T, ops *fakeOps, user string) []string {
+	t.Helper()
+	m, err := ops.GuildMember(zg, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.Roles
+}
+
+// TestRezipBagsOnlyQuietMembers: the rezippening bags exactly the members
+// with the access role who joined before the window and were neither
+// active nor unzipped in it, never a bot, staff, or anyone already serving
+// something; and the bag is merlin's copy, with the original's access.
+func TestRezipBagsOnlyQuietMembers(t *testing.T) {
+	p, ops, store, audit, perms, zs, _, _ := zipFixture(t)
+	rec := &busRecorder{}
+	bus := core.NewEventBus(testLogger())
+	rec.record(bus)
+	p.bus = bus
+
+	ops.setMemberJoined(zg, "7000140", []string{human, "7000302"}, longAgo()) // quiet: bagged
+	ops.setMemberJoined(zg, "7000150", []string{human}, longAgo())            // active
+	ops.setMemberJoined(zg, "7000160", []string{human}, rezipNow.Add(-time.Hour))
+	ops.setMemberJoined(zg, "7000170", []string{"7000302"}, longAgo()) // no access role
+	ops.setMemberJoined(zg, "7000180", []string{human}, longAgo())     // staff
+	perms.protected["7000180"] = true
+	ops.setMemberJoined(zg, "7000190", []string{human}, longAgo()) // unzipped this week
+	_ = zs.MarkUnzipped(context.Background(), zg, "7000190", rezipNow.AddDate(0, 0, -1))
+	ops.setMemberJoined(zg, "7000195", []string{human}, longAgo()) // a bot
+	ops.members[memberKey(zg, "7000195")].User.Bot = true
+	ops.setMemberJoined(zg, "7000199", []string{"7000999"}, longAgo()) // jailed already
+	_ = store.InsertJail(context.Background(), JailRecord{GuildID: zg, UserID: "7000199", JailRoleID: "7000999", SnapshotRoleIDs: []string{human}})
+
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _ := zs.ZipConfig(context.Background(), zg)
+	if cfg.SourceRoleID != ziploc || cfg.CopyRoleID == "" || cfg.CopyRoleID == ziploc {
+		t.Fatalf("expected the bag found by name and a separate copy made, got %+v", cfg)
+	}
+	bag := cfg.CopyRoleID
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{bag}) {
+		t.Fatalf("quiet member should hold only the copy, holds %v", got)
+	}
+	row, ok, _ := store.GetJail(context.Background(), zg, "7000140")
+	if !ok || row.JailRoleID != bag || row.ReleaseAt != nil || !slices.Equal(row.SnapshotRoleIDs, []string{human, "7000302"}) {
+		t.Fatalf("expected an indefinite zip row with the snapshot, got %+v", row)
+	}
+	for _, u := range []string{"7000150", "7000160", "7000170", "7000180", "7000190", "7000195"} {
+		if _, ok, _ := store.GetJail(context.Background(), zg, u); ok {
+			t.Fatalf("%s should not have been bagged", u)
+		}
+	}
+	if row, _, _ := store.GetJail(context.Background(), zg, "7000199"); row.JailRoleID != "7000999" {
+		t.Fatalf("an existing sentence must be left alone, got %+v", row)
+	}
+	// The copy is restricted exactly like the original.
+	if ow := ops.overwrites[overwriteKey{zipRoom, bag}]; ow.allow != discord.PermissionViewChannel|discord.PermissionSendMessages {
+		t.Fatalf("copy should see the bag's room like the original, got %+v", ow)
+	}
+	if ow := ops.overwrites[overwriteKey{general, bag}]; ow.deny != discord.PermissionViewChannel {
+		t.Fatalf("copy should be denied general like the original, got %+v", ow)
+	}
+	if n := len(rec.payloads()); n != 0 {
+		t.Fatalf("a zip is not a sanction: nothing for the rapsheet, got %d events", n)
+	}
+	if len(ops.dmSends) != 0 {
+		t.Fatalf("nobody is DMed for being zipped, got %v", ops.dmSends)
+	}
+	if got := auditActions(audit); !slices.Contains(got, "roles.rezippened") {
+		t.Fatalf("audit: %v", got)
+	}
+	if cfg.LastZipped != 1 || cfg.LastRunAt == nil {
+		t.Fatalf("run not recorded: %+v", cfg)
+	}
+	if p.sentenceFor(zg, bag) != zipSentence {
+		t.Fatal("the copy's rows should read as zips")
+	}
+}
+
+// TestRezipRefusesWhatItCannotKnow: no counting over the whole window, a
+// window where nobody at all was seen, an unreadable member list and a late
+// run all bag nobody.
+func TestRezipRefusesWhatItCannotKnow(t *testing.T) {
+	cases := map[string]func(*Plugin, *fakeOps, *fakeActivity){
+		"statistics off":      func(_ *Plugin, _ *fakeOps, a *fakeActivity) { a.counting = time.Time{} },
+		"counting too recent": func(_ *Plugin, _ *fakeOps, a *fakeActivity) { a.counting = rezipNow.AddDate(0, 0, -2) },
+		"nobody seen":         func(_ *Plugin, _ *fakeOps, a *fakeActivity) { a.active = map[string]bool{} },
+		"member list fails":   func(_ *Plugin, o *fakeOps, _ *fakeActivity) { o.memberListErr = errors.New("no intent") },
+		"too late in the week": func(p *Plugin, _ *fakeOps, _ *fakeActivity) {
+			p.now = func() time.Time { return rezipNow.Add(7 * time.Hour) }
+		},
+		"no access role": func(p *Plugin, _ *fakeOps, _ *fakeActivity) {
+			p.jailChannelConfig.(*fakeSettings).memberRole[zg] = ""
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			p, ops, store, _, _, _, act, _ := zipFixture(t)
+			ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+			setup(p, ops, act)
+			_ = p.rezip(context.Background(), zg)
+			if _, ok, _ := store.GetJail(context.Background(), zg, "7000140"); ok {
+				t.Fatal("nobody should be bagged")
+			}
+		})
+	}
+}
+
+// TestRezipOffDoesNothing: the switch gates the run.
+func TestRezipOffDoesNothing(t *testing.T) {
+	p, ops, store, _, _, _, _, scripts := zipFixture(t)
+	scripts.on[zg+":"+scriptZip] = false
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	_ = p.rezip(context.Background(), zg)
+	if _, ok, _ := store.GetJail(context.Background(), zg, "7000140"); ok {
+		t.Fatal("script off: nobody bagged")
+	}
+}
+
+func topInteraction(name string, args ...map[string]any) *core.Ix {
+	opts := []any{}
+	for _, a := range args {
+		opts = append(opts, a)
+	}
+	return decodeIx(2, zg, "7000140", map[string]any{"id": "6", "name": name, "type": 1, "options": opts}, nil)
+}
+
+// TestUnzipGivesEverythingBack: /unzip restores the snapshot, tells nobody
+// but the member, records the unzip so next week's run skips them, and
+// leaves a bag merlin didn't close alone.
+func TestUnzipGivesEverythingBack(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human, "7000302"}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	rec := &busRecorder{}
+	bus := core.NewEventBus(testLogger())
+	rec.record(bus)
+	p.bus = bus
+	rt := handlerSession(t)
+
+	p.handleUnzip(context.Background(), topInteraction("unzip"))
+
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{human, "7000302"}) {
+		t.Fatalf("roles not restored: %v", got)
+	}
+	if _, ok, _ := store.GetJail(context.Background(), zg, "7000140"); ok {
+		t.Fatal("row should be gone")
+	}
+	if got, _ := zs.UnzippedSince(context.Background(), zg, rezipNow.Add(-time.Minute)); !got["7000140"] {
+		t.Fatal("unzip not recorded")
+	}
+	if len(rec.payloads()) != 0 || len(ops.dmSends) != 0 {
+		t.Fatalf("unzip is quiet: events %v dms %v", rec.payloads(), ops.dmSends)
+	}
+	if !rt.said("Unzipped") {
+		t.Fatal("expected the unzipped reply")
+	}
+
+	// Somebody in the original bag, which staff closed by hand, stays in it.
+	ops.setMemberJoined(zg, "7000140", []string{ziploc}, longAgo())
+	_ = store.InsertJail(context.Background(), JailRecord{GuildID: zg, UserID: "7000140", JailRoleID: ziploc, SnapshotRoleIDs: []string{human}})
+	rt = handlerSession(t)
+	p.handleUnzip(context.Background(), topInteraction("unzip"))
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{ziploc}) || !rt.said("Not zipped") {
+		t.Fatalf("the original bag is not /unzip's to open: holds %v", got)
+	}
+}
+
+// TestZipByHand: /zip bags onto the copy, refuses staff, and does not
+// double-bag.
+func TestZipByHand(t *testing.T) {
+	p, ops, store, audit, perms, zs, _, _ := zipFixture(t)
+	ops.setMember(zg, "7000140", []string{human})
+	ops.setMember(zg, "7000180", []string{human})
+	perms.protected["7000180"] = true
+	handlerSession(t)
+
+	p.handleZip(context.Background(), topInteraction("zip", userArg("user", "7000140"), userArg("user2", "7000180")))
+
+	cfg, _ := zs.ZipConfig(context.Background(), zg)
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{cfg.CopyRoleID}) {
+		t.Fatalf("expected bagged in the copy, holds %v", got)
+	}
+	if _, ok, _ := store.GetJail(context.Background(), zg, "7000180"); ok {
+		t.Fatal("staff must not be bagged")
+	}
+	if got := auditActions(audit); !slices.Contains(got, "roles.zip") {
+		t.Fatalf("audit: %v", got)
+	}
+}
+
+// TestJailFromTheBagIsAFreshJail: a zipped member who is then jailed, by a
+// mod or by aimod, leaves the bag for jail, keeps their real snapshot, and
+// the jail is recorded as a jail.
+func TestJailFromTheBagIsAFreshJail(t *testing.T) {
+	for _, auto := range []bool{false, true} {
+		p, ops, store, _, _, _, _, _ := zipFixture(t)
+		ops.setMemberJoined(zg, "7000140", []string{human, "7000302"}, longAgo())
+		if err := p.rezip(context.Background(), zg); err != nil {
+			t.Fatal(err)
+		}
+		rec := &busRecorder{}
+		bus := core.NewEventBus(testLogger())
+		rec.record(bus)
+		p.bus = bus
+		handlerSession(t)
+		if auto {
+			if err := p.JailAutomatic(context.Background(), zg, "7000140", 2*time.Hour, "spam", false); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			p.handleJail(context.Background(), rolesInteraction("", "jail", userArg("user", "7000140"), strArg("duration", "2h"), strArg("reason", "spam")))
+		}
+		row, ok, _ := store.GetJail(context.Background(), zg, "7000140")
+		if !ok || p.sentenceFor(zg, row.JailRoleID) != jailSentence || row.ReleaseAt == nil || !slices.Equal(row.SnapshotRoleIDs, []string{human, "7000302"}) {
+			t.Fatalf("auto=%v: expected a timed jail keeping the real snapshot, got %+v", auto, row)
+		}
+		got := rec.payloads()
+		if len(got) != 1 || got[0].Kind != "jail" {
+			t.Fatalf("auto=%v: expected one jail on the ledger, got %+v", auto, got)
+		}
+	}
+}
+
+// TestZipCopyRemadeWhenDeleted: deleting merlin's bag makes a new one and
+// moves everyone in it, so nobody is left with neither roles nor a bag.
+func TestZipCopyRemadeWhenDeleted(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := zs.ZipConfig(context.Background(), zg)
+	ops.deleteRole(zg, old.CopyRoleID)
+	ops.setMemberJoined(zg, "7000140", nil, longAgo()) // Discord took the role off
+
+	if _, err := p.syncZipCopy(context.Background(), zg, false); err != nil {
+		t.Fatal(err)
+	}
+	now, _ := zs.ZipConfig(context.Background(), zg)
+	if now.CopyRoleID == old.CopyRoleID || now.CopyRoleID == "" {
+		t.Fatalf("expected a new copy, got %+v", now)
+	}
+	row, _, _ := store.GetJail(context.Background(), zg, "7000140")
+	if row.JailRoleID != now.CopyRoleID || !slices.Contains(holds(t, ops, "7000140"), now.CopyRoleID) {
+		t.Fatalf("member not moved to the new bag: row %+v holds %v", row, holds(t, ops, "7000140"))
+	}
+	if ow := ops.overwrites[overwriteKey{general, now.CopyRoleID}]; ow.deny != discord.PermissionViewChannel {
+		t.Fatal("the new copy needs the original's access too")
+	}
+}
+
+// TestMirrorRemovesStaleAccess: an overwrite the original no longer has is
+// taken off the copy, and an unchanged one is not rewritten.
+func TestMirrorRemovesStaleAccess(t *testing.T) {
+	p, ops, _, _, _, _, _, _ := zipFixture(t)
+	copyID, err := p.syncZipCopy(context.Background(), zg, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops.channel[zipRoom].PermissionOverwrites = slices.DeleteFunc(ops.channel[zipRoom].PermissionOverwrites, func(ow *fow) bool { return ow.ID == ziploc })
+	before := ops.permSetCalls
+	if _, err := p.mirrorOverwrites(zg, ziploc, copyID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ops.overwrites[overwriteKey{zipRoom, copyID}]; ok {
+		t.Fatal("stale copy overwrite should be gone")
+	}
+	if ops.permSetCalls != before {
+		t.Fatalf("unchanged overwrites rewritten: %d writes", ops.permSetCalls-before)
+	}
+}
+
+// TestRezipJobFollowsTheSwitch: the job exists only while the script is on.
+func TestRezipJobFollowsTheSwitch(t *testing.T) {
+	p, _, _, _, _, _, _, _ := zipFixture(t)
+	sched := p.sched.(*fakeScheduler)
+	key := scheduler.JobKey(zg, rezipJob)
+	p.reconcileRezip(zg, true)
+	if !sched.registered[key] {
+		t.Fatal("expected the job registered")
+	}
+	p.reconcileRezip(zg, false)
+	if sched.registered[key] {
+		t.Fatal("expected the job gone")
+	}
+}
+
+func TestLastRezip(t *testing.T) {
+	cases := map[time.Time]time.Time{
+		time.Date(2026, 1, 5, 5, 30, 0, 0, time.UTC): time.Date(2026, 1, 5, 5, 30, 0, 0, time.UTC),
+		time.Date(2026, 1, 5, 5, 29, 0, 0, time.UTC): time.Date(2025, 12, 29, 5, 30, 0, 0, time.UTC),
+		time.Date(2026, 1, 8, 12, 0, 0, 0, time.UTC): time.Date(2026, 1, 5, 5, 30, 0, 0, time.UTC),
+	}
+	for now, want := range cases {
+		if got := lastRezip(now); !got.Equal(want) {
+			t.Errorf("lastRezip(%v) = %v, want %v", now, got, want)
+		}
+	}
+}
+
+func TestCountdownText(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		0:          "0d 00:00:00",
+		-time.Hour: "0d 00:00:00",
+		6*24*time.Hour + 23*time.Hour + 59*time.Minute + 59*time.Second: "6d 23:59:59",
+		90 * time.Second: "0d 00:01:30",
+	} {
+		if got := countdownText(d); got != want {
+			t.Errorf("countdownText(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+// TestCountdownGIF: one frame a second for ten minutes, each a second
+// apart, played once, small enough to post; and near the end it stops at
+// zero rather than counting past it. ZIP_SAMPLE_DIR keeps a copy to look at.
+func TestCountdownGIF(t *testing.T) {
+	now := time.Date(2026, 1, 2, 13, 4, 5, 0, time.UTC)
+	raw, err := renderCountdown(now, rezipSchedule.Next(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := gif.DecodeAll(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Image) != countdownFrames || g.LoopCount != -1 {
+		t.Fatalf("frames %d loop %d", len(g.Image), g.LoopCount)
+	}
+	for i, d := range g.Delay {
+		if d != 100 {
+			t.Fatalf("frame %d delay %d", i, d)
+		}
+	}
+	if g.Image[0].Bounds().Dx() != cdW || g.Image[1].Bounds().Dx() >= cdW/2 {
+		t.Fatalf("first frame should be whole and the next a small patch: %v %v", g.Image[0].Bounds(), g.Image[1].Bounds())
+	}
+	if len(raw) > 4<<20 {
+		t.Fatalf("gif is %d bytes", len(raw))
+	}
+	if dir := os.Getenv("ZIP_SAMPLE_DIR"); dir != "" {
+		_ = os.WriteFile(filepath.Join(dir, countdownFile), raw, 0o644)
+	}
+
+	near, err := renderCountdown(now, now.Add(5*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := gif.DecodeAll(bytes.NewReader(near)); len(g.Image) != 6 {
+		t.Fatalf("5s out should be 6 frames ending on zero, got %d", len(g.Image))
+	}
+}

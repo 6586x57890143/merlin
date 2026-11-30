@@ -56,7 +56,7 @@ const (
 // list on /roles scripts set. A compile-time set, so a plain Choices option
 // rather than autocomplete (spec.MD §4a's autocomplete rule is for values
 // that come from bot state).
-var pluginScripts = []string{scriptEternalRole, scriptVacation, scriptJoinRole}
+var pluginScripts = []string{scriptEternalRole, scriptVacation, scriptJoinRole, scriptZip}
 
 func (p *Plugin) registerCommands() {
 	userOpt := func(name, desc string) discord.ApplicationCommandOption {
@@ -163,6 +163,7 @@ func (p *Plugin) registerCommands() {
 	p.commands.HandleIx("roles", "list", core.PermSpec{Tier: core.TierMod, Action: actionList}, p.handleList)
 	p.commands.HandleIx("roles", "settings", viewSpec, p.handleSettings)
 	p.registerPanel()
+	p.registerZipCommands()
 }
 
 func actorID(ix *core.Ix) string {
@@ -185,8 +186,11 @@ func (p *Plugin) handleList(ctx context.Context, ix *core.Ix) {
 			release = rec.ReleaseAt.Format(time.RFC3339)
 		}
 		state := "Jailed"
-		if p.sentenceFor(ix.GuildID, rec.JailRoleID) == vacationSentence {
+		switch p.sentenceFor(ix.GuildID, rec.JailRoleID) {
+		case vacationSentence:
 			state = "On vacation"
+		case zipSentence:
+			state = "Zipped"
 		}
 		// Whether a sentence is in *effect* is a fact about Discord, not
 		// about the row, so it is read from Discord rather than stored

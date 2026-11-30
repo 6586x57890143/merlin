@@ -126,6 +126,13 @@ func (p *Plugin) jailMany(ctx context.Context, guildID, jailRoleID string,
 					res.failed = append(res.failed, fmt.Sprintf("%s: %v", t.userID, terr))
 					continue
 				}
+				if p.sentenceFor(guildID, existing.JailRoleID) == zipSentence {
+					// Out of the bag and into this: a first sentence, worded and
+					// recorded as one, since a zip never was (script_zip.go).
+					p.publishSentence(ctx, guildID, jailRoleID, t.userID, actorID, reason, duration, releaseAt)
+					res.jailed = append(res.jailed, t.userID)
+					continue
+				}
 				p.publishTransferred(ctx, guildID, t.userID, actorID, reason, p.sentenceFor(guildID, existing.JailRoleID), p.sentenceFor(guildID, jailRoleID), releaseAt)
 				res.transferred = append(res.transferred, t.userID)
 				continue

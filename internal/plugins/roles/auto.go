@@ -108,6 +108,17 @@ func (p *Plugin) JailAutomatic(ctx context.Context, guildID, userID string, dura
 		// way again; the next offence will jail them cleanly.
 		return nil
 	}
+	if p.sentenceFor(guildID, rec.JailRoleID) == zipSentence {
+		// Zipped, which is not a sentence: this is the first one, from the
+		// bag (script_zip.go). A zip is indefinite, so the check below would
+		// otherwise leave them in it with nothing done.
+		at := p.now().Add(duration)
+		if _, err := p.transferJailWithDeadline(ctx, guildID, jailTarget{userID: userID, roles: core.IDStrings(member.RoleIDs)}, jailRoleID, &at, false); err != nil {
+			return err
+		}
+		p.publishJailed(ctx, guildID, userID, core.ActorSystem, reason, duration, &at)
+		return nil
+	}
 	if rec.ReleaseAt == nil {
 		// Indefinite already. Nothing an automatic escalation can add.
 		return nil

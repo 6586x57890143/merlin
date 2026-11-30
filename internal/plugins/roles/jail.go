@@ -402,11 +402,7 @@ func (p *Plugin) applyJail(ctx context.Context, guildID, jailRoleID string, t ja
 	if releaseAt != nil {
 		p.armJailRelease(guildID, userID, *releaseAt)
 	}
-	if p.sentenceFor(guildID, jailRoleID) == vacationSentence {
-		p.publishVacation(ctx, guildID, userID, actor, reason, duration)
-	} else {
-		p.publishJailed(ctx, guildID, userID, actor, reason, duration, releaseAt)
-	}
+	p.publishSentence(ctx, guildID, jailRoleID, userID, actor, reason, duration, releaseAt)
 	return unmanageable, nil
 }
 
@@ -745,7 +741,9 @@ func (p *Plugin) handleRelease(ctx context.Context, ix *core.Ix) {
 	// Only the manual command path announces publicly: it has an invoking
 	// channel to post into. Automatic release from the sweep does not, and
 	// stays DM-only (notifyReleased, inside releaseJail).
-	p.announceRelease(ctx, ix.GuildID, ix.ChannelID, []string{userID}, sn)
+	if sn != zipSentence {
+		p.announceRelease(ctx, ix.GuildID, ix.ChannelID, []string{userID}, sn)
+	}
 	if err := ix.FollowUpOK("Member released", fmt.Sprintf("<@%s> has been released from %s and their prior roles restored.", userID, sn.name)); err != nil {
 		p.log.Error("roles: release follow-up failed", "guild", ix.GuildID, "err", err)
 	}
@@ -888,6 +886,10 @@ func (p *Plugin) releaseJailChecked(ctx context.Context, guildID, userID string,
 	sn := p.sentenceFor(guildID, rec.JailRoleID)
 	if err := p.audit.Record(ctx, guildID, actor, "roles.release", "", fmt.Sprintf("user=%s from=%s restored=[%s]", core.MentionUser(userID), sn.name, core.MentionRoles(restore))); err != nil {
 		p.log.Error("roles: audit release failed", "guild", guildID, "user", userID, "err", err)
+	}
+	if sn == zipSentence {
+		// Out of the bag: never on the rapsheet, never a DM (script_zip.go).
+		return nil
 	}
 	p.publishReleased(ctx, guildID, userID, actor)
 

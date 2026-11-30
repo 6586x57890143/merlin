@@ -376,6 +376,9 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	// what it actually does rather than a compiled-in guess. Structural,
 	// like WithJailer: aimod never imports statistics.
 	aimodPlugin.WithTraffic(statisticsPlugin)
+	// The zip script asks statistics who has been active, the same way:
+	// structural, so roles never imports statistics.
+	rolesPlugin.WithZip(roles.NewPostgresZipStore(db.Pool), statisticsPlugin)
 	registry.Register(adminconfigPlugin)
 	// Another bird on the link may ask merlin for a role an admin allowed
 	// it (/fleet); fleetgrant decides, the link only carries the ask.

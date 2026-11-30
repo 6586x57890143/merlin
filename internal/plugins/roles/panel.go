@@ -41,6 +41,7 @@ var rolesPages = []struct{ key, label, about string }{
 	{"vacation", "Vacation", "The island's role and what it can see"},
 	{"join", "New members", "The roles every new member is given"},
 	{"supporters", "Supporters", "The role and thank you for who backs the birds"},
+	{"zip", "Zip", "The weekly rezippening and its bag"},
 	{"scripts", "Scripts", "Server scripts that override admins"},
 }
 
@@ -97,6 +98,9 @@ func (p *Plugin) panel(ctx context.Context, ix *core.Ix, page, arg, note string)
 
 	case "supporters":
 		pn.Parts = p.supporterParts(g, canJail)
+
+	case "zip":
+		pn.Parts = p.zipParts(ctx, g, canJail)
 
 	case "scripts":
 		page = "scripts"
@@ -176,6 +180,8 @@ func (p *Plugin) scriptLine(guildID, name string, recs []EternalRoleRecord) stri
 		return p.vacationLine(guildID)
 	case scriptJoinRole:
 		return p.joinRoleLine(guildID)
+	case scriptZip:
+		return p.zipLine(guildID)
 	}
 	return ""
 }
@@ -187,6 +193,7 @@ var pageOf = map[string]string{
 	"vacrole": "vacation", "vacallow": "vacation", "join": "join",
 	"on": "scripts", "off": "scripts", "eternal": "scripts",
 	"suprole": "supporters", "supoff": "supporters", "supchan": "supporters",
+	"zipsrc": "zip", "zipdays": "zip", "zipsync": "zip",
 }
 
 // handlePanelSet applies one control. Every one is deferred: several walk
@@ -228,6 +235,8 @@ func (p *Plugin) handlePanelSet(ctx context.Context, ix *core.Ix, customID strin
 		note = p.setEternalRoles(ctx, ix, arg)
 	case "suprole", "supoff", "supchan":
 		note = p.setSupporters(ctx, ix, verb)
+	case "zipsrc", "zipdays", "zipsync":
+		note = p.setZip(ctx, ix, verb)
 	default:
 		note = "✗ That control is out of date. Run `/roles settings` again."
 	}
@@ -498,6 +507,9 @@ func (p *Plugin) setScript(ctx context.Context, ix *core.Ix, name string, enable
 	if err := p.scripts.SetEnabled(ctx, ix.GuildID, name, enabled); err != nil {
 		return fmt.Sprintf("✗ Failed to change script: %v", err)
 	}
+	if name == scriptZip {
+		p.reconcileRezip(ix.GuildID, enabled)
+	}
 	if !enabled {
 		p.auditScript(ctx, ix, "roles.script_disabled", name)
 		return fmt.Sprintf("✓ Script off: `%s`. Whatever it protected is ordinary again; its definitions are kept.", name)
@@ -507,6 +519,12 @@ func (p *Plugin) setScript(ctx context.Context, ix *core.Ix, name string, enable
 	case scriptEternalRole:
 		if err := p.enforceEternalRoles(ctx, ix.GuildID); err != nil {
 			p.log.Error("roles: first enforcement after enabling script", "guild", ix.GuildID, "script", name, "err", err)
+		}
+	case scriptZip:
+		if copyID, err := p.syncZipCopy(ctx, ix.GuildID, true); copyID == "" {
+			return fmt.Sprintf("! Script on: zip, but the bag isn't ready: %v. Pick the ziploc role on the Zip page.", err)
+		} else if err != nil {
+			return fmt.Sprintf("! Script on: zip. The bag is %s, but some channels didn't take its access: %v", core.MentionRole(copyID), err)
 		}
 	case scriptVacation:
 		// Turning the script
@@ -522,6 +540,8 @@ func (p *Plugin) setScript(ctx context.Context, ix *core.Ix, name string, enable
 // scriptAbout is what an admin is told they just turned on.
 var scriptAbout = map[string]string{
 	scriptJoinRole: "New members get the member role and the join roles 15 seconds after joining, except roles they already hold and nothing for anyone jailed or on vacation. Joins from now on only.",
+	scriptZip: "Every Monday at 05:30 UTC, members with the access role who were quiet for the window on the Zip page lose their roles to merlin's copy of the ziploc bag, and get them back with /unzip. " +
+		"Mods can bag somebody with /zip. Nothing goes on anyone's rapsheet.",
 	scriptVacation: "/roles vacation does what /roles jail does with the island's role as the marker. merlin hides every channel from that role except the vacation list, applying read-only or conversation access to listed channels.",
 	scriptEternalRole: "merlin keeps a copy of each eternal role as it was when added: given back if removed, recreated if deleted, " +
 		"a fresh copy placed above it if edited. Only the server owner can choose them.",
@@ -603,6 +623,6 @@ func (p *Plugin) Help() core.Help {
 	return core.Help{
 		Title: "Roles",
 		Line:  "jail, vacation and temporary roles",
-		About: "`/roles jail` takes away someone's roles for a while and gives them back on their own when the time is up; leaving and rejoining doesn't shake it. `/roles vacation` is the same thing with a nicer room. `/roles grant` hands out one role, optionally for a while. what a jailed member can still see, the roles new members get, and the scripts all live on `/roles settings`.",
+		About: "`/unzip` lets you out of the ziploc bag with all your roles back, and `/rezippening` counts down to the next weekly bagging of quiet members, where a server has the zip script on. `/roles jail` takes away someone's roles for a while and gives them back on their own when the time is up; leaving and rejoining doesn't shake it. `/roles vacation` is the same thing with a nicer room. `/roles grant` hands out one role, optionally for a while. what a jailed member can still see, the roles new members get, and the scripts all live on `/roles settings`.",
 	}
 }

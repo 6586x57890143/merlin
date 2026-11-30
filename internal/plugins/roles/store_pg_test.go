@@ -127,3 +127,47 @@ func TestSupporterReminderIsClaimedOnceThroughPostgres(t *testing.T) {
 		t.Fatalf("a later period: %v %v", got, err)
 	}
 }
+
+// TestZipStoreThroughPostgres: defaults before anything is saved, each
+// setter touching only its column, a run recorded, and unzips read back by
+// time and pruned.
+func TestZipStoreThroughPostgres(t *testing.T) {
+	pool := dbtest.Pool(t)
+	zs := NewPostgresZipStore(pool)
+	ctx, guild := context.Background(), t.Name()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM roles_zip_config WHERE guild_id=$1`, guild)
+		_, _ = pool.Exec(ctx, `DELETE FROM roles_zip_unzipped WHERE guild_id=$1`, guild)
+	})
+	if c, err := zs.ZipConfig(ctx, guild); err != nil || c.InactiveDays != defaultInactiveDays || c.LastRunAt != nil {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, err := range []error{
+		zs.SetZipSource(ctx, guild, "src"), zs.SetZipCopy(ctx, guild, "cp"), zs.SetZipDays(ctx, guild, 14),
+		zs.FinishRezip(ctx, guild, now, 3),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := zs.ZipConfig(ctx, guild)
+	if err != nil || c.SourceRoleID != "src" || c.CopyRoleID != "cp" || c.InactiveDays != 14 || c.LastZipped != 3 || c.LastRunAt == nil || !c.LastRunAt.Equal(now) {
+		t.Fatalf("round trip: %+v %v", c, err)
+	}
+	if err := zs.SetZipDays(ctx, guild, 0); err == nil {
+		t.Fatal("the CHECK should refuse a zero-day window")
+	}
+	_ = zs.MarkUnzipped(ctx, guild, "old", now.AddDate(0, 0, -10))
+	_ = zs.MarkUnzipped(ctx, guild, "new", now.Add(-time.Hour))
+	got, err := zs.UnzippedSince(ctx, guild, now.AddDate(0, 0, -7))
+	if err != nil || !got["new"] || got["old"] {
+		t.Fatalf("unzipped since: %v %v", got, err)
+	}
+	if err := zs.PruneUnzipped(ctx, now.AddDate(0, 0, -7)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := zs.UnzippedSince(ctx, guild, now.AddDate(-1, 0, 0)); got["old"] || !got["new"] {
+		t.Fatalf("prune: %v", got)
+	}
+}

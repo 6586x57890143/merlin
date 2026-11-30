@@ -87,6 +87,11 @@ type Plugin struct {
 	// injectable like now.
 	scripts scripts.Store
 	fetch   func(ctx context.Context, url string) ([]byte, error)
+	// zips and activity are the zip script's (script_zip.go); nil zips
+	// means it never runs. zip is its per-process cache.
+	zips     ZipStore
+	activity Activity
+	zip      zipState
 
 	mu              sync.Mutex
 	sweepRegistered map[string]bool // guild ID -> sweep job registered
@@ -178,6 +183,7 @@ func (p *Plugin) Shutdown(ctx context.Context) error {
 // change job existence, just one fixed sweep per known guild.
 func (p *Plugin) SyncGuild(guildID string) {
 	p.watchJoinRoles(guildID)
+	p.loadZip(guildID)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.sweepRegistered[guildID] {
@@ -235,6 +241,7 @@ func (p *Plugin) ForgetGuild(guildID string) {
 // back now rather than on the next sweep.
 func (p *Plugin) HandleRoleDeleted(ctx context.Context, guildID, roleID string) {
 	p.joinRoleDeleted(ctx, guildID, roleID)
+	p.zipRoleDeleted(guildID, roleID)
 	if err := p.enforceEternalRoles(ctx, guildID); err != nil {
 		p.log.Error("roles: eternal-role: enforce on role delete", "guild", guildID, "err", err)
 	}

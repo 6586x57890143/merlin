@@ -693,3 +693,35 @@ func (p *Plugin) guildInfo(guildID string) (name string, members int) {
 func (p *Plugin) Perms(string) discord.Permissions {
 	return discord.PermissionViewChannel | discord.PermissionReadMessageHistory
 }
+
+// Active is everyone who posted or sat in voice in guildID since since, for
+// the roles plugin's zip script, and when counting began here. Zero
+// counting time means the counts speak for nothing: this plugin is off in
+// the guild, or has never counted it. A caller deciding who has gone quiet
+// must check that counting began before since, or everyone it did not see
+// reads as silent. Messages still in the unflushed counter are missed,
+// which is at most flushEvery of activity.
+//
+// ponytail: a stretch where this plugin was turned off and back on is not
+// remembered, so its silence reads as real. Store off/on instants if that
+// ever bags somebody it shouldn't have.
+func (p *Plugin) Active(ctx context.Context, guildID string, since time.Time) (map[string]bool, time.Time, error) {
+	if !p.enabled(guildID) {
+		return nil, time.Time{}, nil
+	}
+	cfg, err := p.store.Config(ctx, guildID)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	rows, err := p.store.Report(ctx, guildID, "", since, p.now().Add(time.Hour))
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	out := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		if r.Messages > 0 || r.VoiceSeconds > 0 {
+			out[r.UserID] = true
+		}
+	}
+	return out, cfg.LiveSince, nil
+}
