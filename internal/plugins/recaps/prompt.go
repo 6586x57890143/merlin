@@ -159,6 +159,7 @@ func parse(text string, pk packed, limit int) (recap, error) {
 func tidy(s string, pk packed, n int) string {
 	s = mdLink.ReplaceAllString(s, "$1")
 	s = strings.Map(noEmoji, linkRe.ReplaceAllString(tokenRe.ReplaceAllString(s, ""), ""))
+	s = bareLink.ReplaceAllString(s, "")
 	s = refsRe.ReplaceAllString(s, "")
 	s = strings.TrimSpace(spaceRe.ReplaceAllString(punctuation.Replace(s), " "))
 	s = personRe.ReplaceAllStringFunc(s, func(t string) string {
@@ -185,6 +186,11 @@ func tidy(s string, pk packed, n int) string {
 	}
 	return s
 }
+
+// bareLink is a link without its scheme: an invite, anything at www., or a
+// domain with a path ("example.com/x"). A domain alone ("discord.com") is a
+// name and stays.
+var bareLink = regexp.MustCompile(`(?i)\b(?:discord(?:app)?\.(?:gg|com/invite)/\S+|www\.\S+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/\S*)`)
 
 // cutMention is a mention the clip cut through, at the end of the text.
 var cutMention = regexp.MustCompile(`<@?\d*$`)

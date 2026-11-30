@@ -167,6 +167,8 @@ type fakeHistory struct {
 	asked    []snowflake.ID
 	rolesErr error
 	pageErr  error
+	// pageErrs fail one channel each.
+	pageErrs map[snowflake.ID]error
 }
 
 func (h *fakeHistory) GetGuildChannels(snowflake.ID, ...rest.RequestOpt) ([]discord.GuildChannel, error) {
@@ -201,6 +203,9 @@ func (h *fakeHistory) GetMessages(channelID, _, before, _ snowflake.ID, limit in
 	h.asked = append(h.asked, channelID)
 	if h.pageErr != nil {
 		return nil, h.pageErr
+	}
+	if err := h.pageErrs[channelID]; err != nil {
+		return nil, err
 	}
 	var out []discord.Message
 	for _, m := range h.messages[channelID] {

@@ -48,8 +48,9 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	kept := sift(rd.messages, cfg.OptOutUserIDs)
 	o.plan, o.read, o.partial = choose(kept, now), rd.read, rd.partial
 	if o.plan.tier == quiet {
-		// "Nothing happened" is said only of a window read to the end.
-		if rd.partial {
+		// "Nothing happened" is said only of a window read to the end, and
+		// of one where something could be seen at all.
+		if rd.partial || (rd.channels > 0 && rd.unseen == rd.channels) {
 			return errUnread
 		}
 		return nil
@@ -112,7 +113,8 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 	}
 	id, err := ix.FollowUpEmbedPosted(p.embed(ctx, ix.GuildID, o), []discord.LayoutComponent{})
 	if err != nil {
-		p.log.Error("recaps: post", "guild", ix.GuildID, "err", err)
+		// Never leave the channel a "thinking" placeholder.
+		p.failed(ix, o, err)
 		return
 	}
 	posted = id

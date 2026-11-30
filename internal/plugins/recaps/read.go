@@ -72,6 +72,10 @@ type reading struct {
 	read int
 	// partial is a channel that failed, or a cap that cut the window.
 	partial bool
+	// channels were read, and unseen of them showed nothing in the window
+	// though they had a message in it: no history permission, or none for
+	// merlin. All of them unseen is no reading at all.
+	channels, unseen int
 }
 
 var (
@@ -273,6 +277,10 @@ func (p *Plugin) read(ctx context.Context, guildID, dest string, cfg Config, fro
 				got, seen, full, err := p.readChannel(ctx, ch.ID(), from)
 				mu.Lock()
 				r.read += seen
+				r.channels++
+				if seen == 0 {
+					r.unseen++
+				}
 				r.partial = r.partial || err != nil || !full
 				r.messages = append(r.messages, got...)
 				mu.Unlock()
@@ -387,8 +395,10 @@ func toMessage(m discord.Message) message {
 	if m.Author.GlobalName != nil && *m.Author.GlobalName != "" {
 		out.author = *m.Author.GlobalName
 	}
+	// The most of any one emoji: one member reacting with five different
+	// ones is still one member.
 	for _, r := range m.Reactions {
-		out.reactions += r.Count
+		out.reactions = max(out.reactions, r.Count)
 	}
 	for _, u := range m.Mentions {
 		if out.mentions == nil {

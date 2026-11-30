@@ -2,7 +2,6 @@ package recaps
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -21,10 +20,6 @@ const (
 	formFocus = "recaps:form:focus"
 	// focusMax is the admins' steer, short because it rides on every call.
 	focusMax = 300
-	// preDefer is how long the whole answer may take before DeferPublic: the
-	// router defers privately at two seconds, and a recap meant for everyone
-	// would then be the asker's alone.
-	preDefer = 1500 * time.Millisecond
 	// maxDaily is the most paid recaps a guild gets a day.
 	maxDaily = 24
 )
@@ -72,7 +67,6 @@ func (p *Plugin) registerCommands() {
 
 // handleShow posts a recap, or shows the last one where it is still fresh.
 func (p *Plugin) handleShow(ctx context.Context, ix *core.Ix) {
-	start := p.now()
 	cfg, err := p.store.Config(ctx, ix.GuildID)
 	if err != nil {
 		ix.RespondErr("could not read the settings", err)
@@ -108,29 +102,16 @@ func (p *Plugin) handleShow(ctx context.Context, ix *core.Ix) {
 		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, key, nil))
 		return
 	}
-	// Refused privately where no recap could land, if that can be told
-	// with time left to answer in public before the router defers privately
-	// (preDefer); read() checks again either way.
-	if left := preDefer - p.now().Sub(start); left > 0 {
-		quick, cancel := context.WithTimeout(ctx, left)
-		_, err = p.where(quick, ix.GuildID, ix.ChannelID)
-		cancel()
-		if errors.Is(err, errNotHere) {
-			p.release(ix.GuildID)
-			ix.RespondWarn("no recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapNotHere, nil))
-			return
-		}
-	}
-	// Too late to answer in public: the router may have deferred privately,
-	// and a recap for everyone must not be the asker's alone.
-	if p.now().Sub(start) >= preDefer {
-		p.release(ix.GuildID)
-		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapFailed, nil))
-		return
-	}
 	if err := ix.DeferPublic(); err != nil {
 		p.release(ix.GuildID)
 		p.log.Error("recaps: defer", "err", err)
+		return
+	}
+	// The router got there first, privately: a recap for everyone must not
+	// be the asker's alone, so none is written.
+	if ix.AutoDeferred() {
+		p.release(ix.GuildID)
+		_ = ix.FollowUpEmbed(core.Embed(core.ColorWarning, "no recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapFailed, nil)))
 		return
 	}
 	go p.post(ix, cfg)

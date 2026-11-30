@@ -227,6 +227,15 @@ func (ix *Ix) RespondPublic(embed discord.Embed, components []discord.LayoutComp
 // responded to or deferred.
 const errAlreadyAcknowledged = 40060
 
+// AutoDeferred is whether the router acknowledged ix itself, privately,
+// before the handler did: a DeferPublic after that is a no-op, and whatever
+// follows lands where only the asker sees it.
+func (ix *Ix) AutoDeferred() bool {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return ix.ack > ackNone
+}
+
 // Tell answers privately with msg, falling back to a follow-up when the
 // interaction was already acknowledged. The router's refusals and its panic
 // recovery use it; the fallback matters most there, since a handler that

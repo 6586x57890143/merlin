@@ -89,7 +89,8 @@ func sift(all []message, optedOut []string) []message {
 	}
 	// Answers count for what they answer, even when the answer is "lol".
 	for _, m := range all {
-		if i, ok := byID[m.replyTo]; ok && m.authorID != "" && m.authorID != all[i].authorID {
+		// Somebody opted out shapes nothing, their answers included.
+		if i, ok := byID[m.replyTo]; ok && m.authorID != "" && m.authorID != all[i].authorID && !slices.Contains(optedOut, m.authorID) {
 			all[i].replies++
 		}
 	}

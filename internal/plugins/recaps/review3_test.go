@@ -92,14 +92,16 @@ func TestAMemberAllowedButTheirRoleDenied(t *testing.T) {
 	}
 }
 
-// A staff room is refused privately, before anything is deferred or claimed.
-func TestAStaffRoomIsRefusedPrivately(t *testing.T) {
+// A staff room gets no recap, reads nothing and pays nothing.
+func TestAStaffRoomGetsNoRecap(t *testing.T) {
 	r := newRig(t)
 	publicGuild(r)
+	r.talk(conversation(general, 30, "season")...)
 	ix, w := paneltest.IxCommand(t, member, "recap", nil)
 	ix.ChannelID = staff
 	r.p.handleShow(context.Background(), ix)
-	if !strings.Contains(w.All(), `"flags":64`) || strings.Contains(w.All(), `"type":5`) || r.p.claim(guild) != "" {
+	r.p.wg.Wait()
+	if !strings.Contains(w.All(), "every member can read") || r.engine.asked() != 0 || r.history.read(general) || r.p.claim(guild) != "" {
 		t.Fatalf("%s", w.All())
 	}
 }

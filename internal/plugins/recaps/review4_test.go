@@ -10,6 +10,7 @@ import (
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/rest"
+	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/6586x57890143/merlin/internal/core/paneltest"
 	"github.com/6586x57890143/merlin/internal/voice"
@@ -33,7 +34,9 @@ func TestAFailedRecapLeavesTheAskerFree(t *testing.T) {
 func TestAChannelMerlinCantReadIsNotAFailure(t *testing.T) {
 	r := newRig(t)
 	publicGuild(r)
-	r.history.pageErr = &rest.Error{Response: &http.Response{StatusCode: http.StatusForbidden}, Code: rest.JSONErrorCodeMissingAccess}
+	r.history.channels = append(r.history.channels, channel("350", discord.ChannelTypeGuildText, "", now.Add(-time.Minute)))
+	r.talk(say("350", "1", "gm", 30, 0))
+	r.history.pageErrs = map[snowflake.ID]error{snowflake.MustParse(general): &rest.Error{Response: &http.Response{StatusCode: http.StatusForbidden}, Code: rest.JSONErrorCodeMissingAccess}}
 	w := r.show(t, member)
 	if !strings.Contains(w.All(), "nothing much happened") {
 		t.Fatal(w.All())
