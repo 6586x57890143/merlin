@@ -547,7 +547,10 @@ func rejoinedSinceJail(member *discord.Member, rec JailRecord) bool {
 // HandleMemberJoin. This remains the backstop, and the sole mechanism for a
 // deployment that has turned the intent off.
 func (p *Plugin) reapplyEvadedJails(ctx context.Context, guildID string) error {
-	active, err := p.store.ActiveJails(ctx, guildID, p.now())
+	// Zips are left out: being bagged is no sentence to escape, and the
+	// bag's rows would push real jails past the bound. A rejoining zipped
+	// member is still re-bagged by HandleMemberJoin.
+	active, err := p.store.ActiveJails(ctx, guildID, p.now(), p.zipCopy(guildID))
 	if err != nil {
 		return fmt.Errorf("roles sweep: query active jails: %w", err)
 	}

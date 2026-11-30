@@ -101,7 +101,7 @@ func (p *Plugin) sentenceFor(guildID, markerRoleID string) sentence {
 	if markerRoleID != "" && markerRoleID == p.configuredVacationRole(guildID) {
 		return vacationSentence
 	}
-	if markerRoleID != "" && markerRoleID == p.zip.copyOf(guildID) {
+	if markerRoleID != "" && markerRoleID == p.zipCopy(guildID) {
 		return zipSentence
 	}
 	return jailSentence
@@ -195,9 +195,14 @@ func (p *Plugin) knownJailRole(guildID string) string {
 // the jail role for a vacation row. ok is false when it is not known.
 func (p *Plugin) counterpartMarker(guildID, markerRoleID string) (string, bool) {
 	var other string
-	if p.sentenceFor(guildID, markerRoleID) == vacationSentence {
+	switch p.sentenceFor(guildID, markerRoleID) {
+	case zipSentence:
+		// A zip has no counterpart: the bag is not one end of a transfer,
+		// and a hand-given island role is not a move out of it.
+		return "", false
+	case vacationSentence:
 		other = p.knownJailRole(guildID)
-	} else {
+	default:
 		other = p.configuredVacationRole(guildID)
 	}
 	return other, other != "" && other != markerRoleID

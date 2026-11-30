@@ -793,7 +793,21 @@ func (f *fakeStore) DueJails(ctx context.Context, guildID string, now time.Time)
 // due, or indefinite. Sorted by user ID rather than the real store's
 // jailed_at DESC purely so test output is stable; the ordering only exists
 // there to decide what falls off the LIMIT, which this fake has no need for.
-func (f *fakeStore) ActiveJails(ctx context.Context, guildID string, now time.Time) ([]JailRecord, error) {
+func (f *fakeStore) RetargetJails(_ context.Context, guildID, from, to string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for k, rec := range f.jails {
+		if rec.GuildID == guildID && rec.JailRoleID == from {
+			rec.JailRoleID = to
+			f.jails[k] = rec
+			out = append(out, rec.UserID)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) ActiveJails(ctx context.Context, guildID string, now time.Time, except string) ([]JailRecord, error) {
 	if f.activeJailsErr != nil {
 		return nil, f.activeJailsErr
 	}
@@ -801,7 +815,7 @@ func (f *fakeStore) ActiveJails(ctx context.Context, guildID string, now time.Ti
 	defer f.mu.Unlock()
 	var out []JailRecord
 	for _, rec := range f.jails {
-		if rec.GuildID == guildID && (rec.ReleaseAt == nil || rec.ReleaseAt.After(now)) {
+		if rec.GuildID == guildID && (rec.ReleaseAt == nil || rec.ReleaseAt.After(now)) && rec.JailRoleID != except {
 			out = append(out, rec)
 		}
 	}

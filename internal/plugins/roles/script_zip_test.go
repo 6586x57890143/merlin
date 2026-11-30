@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/disgoorg/disgo/discord"
 
@@ -419,11 +420,14 @@ func TestRezipJobFollowsTheSwitch(t *testing.T) {
 	p, _, _, _, _, _, _, _ := zipFixture(t)
 	sched := p.sched.(*fakeScheduler)
 	key := scheduler.JobKey(zg, rezipJob)
-	p.reconcileRezip(zg, true)
+	p.reconcileRezip(context.Background(), zg, true, true)
 	if !sched.registered[key] {
 		t.Fatal("expected the job registered")
 	}
-	p.reconcileRezip(zg, false)
+	if _, ok := sched.seeded[key]; !ok {
+		t.Fatal("turning it on must seed, or a Monday-morning enable bags people at once")
+	}
+	p.reconcileRezip(context.Background(), zg, false, false)
 	if sched.registered[key] {
 		t.Fatal("expected the job gone")
 	}
@@ -492,5 +496,203 @@ func TestCountdownGIF(t *testing.T) {
 	}
 	if g, _ := gif.DecodeAll(bytes.NewReader(near)); len(g.Image) != 6 {
 		t.Fatalf("5s out should be 6 frames ending on zero, got %d", len(g.Image))
+	}
+}
+
+// TestZipCopyCarriesNoModeration: whatever the source role holds, the copy
+// /zip hands out carries only what an ordinary member could; a long name is
+// cut by character, not byte.
+func TestZipCopyCarriesNoModeration(t *testing.T) {
+	p, ops, _, _, _, zs, _, _ := zipFixture(t)
+	for _, r := range ops.roles[zg] {
+		if r.ID == ziploc {
+			r.Permissions = discord.PermissionAdministrator | discord.PermissionManageRoles | discord.PermissionBanMembers | discord.PermissionViewChannel
+			r.Name = strings.Repeat("ö", 98)
+		}
+	}
+	_ = zs.SetZipSource(context.Background(), zg, ziploc)
+	copyID, err := p.syncZipCopy(context.Background(), zg, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, _ := ops.GetRoles(core.ID(zg))
+	cp := findRole(roles, copyID)
+	if cp.Permissions != discord.PermissionViewChannel {
+		t.Fatalf("copy permissions %v", cp.Permissions)
+	}
+	if n := len([]rune(cp.Name)); n != 100 || !utf8.ValidString(cp.Name) {
+		t.Fatalf("copy name %q (%d runes)", cp.Name, n)
+	}
+	if c, _ := zs.ZipConfig(context.Background(), zg); c.CopyRoleID != copyID {
+		t.Fatal("copy not saved")
+	}
+}
+
+// TestZipRefusesAManagedSource: a bot's role can't be the bag.
+func TestZipRefusesAManagedSource(t *testing.T) {
+	p, ops, _, _, _, _, _, _ := zipFixture(t)
+	for _, r := range ops.roles[zg] {
+		if r.ID == ziploc {
+			r.Managed = true
+		}
+	}
+	if id, err := p.syncZipCopy(context.Background(), zg, true); id != "" || err == nil {
+		t.Fatalf("expected a refusal, got %q %v", id, err)
+	}
+}
+
+// TestUnzipWithTheBagMissing: a zip row on the current bag whose bag
+// didn't land is merlin's gap, so /unzip puts the bag back and restores
+// everything; somebody staff moved into the server's own bag stays there.
+func TestUnzipWithTheBagMissing(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human, "7000302"}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	ops.setMemberJoined(zg, "7000140", nil, longAgo())
+	handlerSession(t)
+	p.handleUnzip(context.Background(), topInteraction("unzip"))
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{human, "7000302"}) {
+		t.Fatalf("expected everything back, holds %v", got)
+	}
+
+	cfg, _ := zs.ZipConfig(context.Background(), zg)
+	ops.setMemberJoined(zg, "7000140", []string{ziploc}, longAgo())
+	_ = store.InsertJail(context.Background(), JailRecord{GuildID: zg, UserID: "7000140", JailRoleID: cfg.CopyRoleID, SnapshotRoleIDs: []string{human}, JailedBy: core.ActorSystem, Reason: rezipReason})
+	rt := handlerSession(t)
+	p.handleUnzip(context.Background(), topInteraction("unzip"))
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{ziploc}) || !rt.said("staff closed") {
+		t.Fatalf("staff's bag must hold, holds %v", got)
+	}
+}
+
+// TestZipCacheRetriesAFailedRead: one failed config read must not leave
+// zips reading as jails for the life of the process.
+func TestZipCacheRetriesAFailedRead(t *testing.T) {
+	p, _, _, _, _, zs, _, _ := zipFixture(t)
+	_ = zs.SetZipCopy(context.Background(), zg, "7000370")
+	zs.err = errors.New("timeout")
+	if p.sentenceFor(zg, "7000370") != jailSentence {
+		t.Fatal("unreadable config reads as jail")
+	}
+	zs.err = nil
+	if p.sentenceFor(zg, "7000370") != zipSentence {
+		t.Fatal("the next lookup should read the config")
+	}
+}
+
+// TestZipHasNoCounterpart: a hand-given island role on a zipped member is
+// not a move out of the bag.
+func TestZipHasNoCounterpart(t *testing.T) {
+	p, _, _, _, _, zs, _, _ := zipFixture(t)
+	_ = zs.SetZipCopy(context.Background(), zg, "7000370")
+	if other, ok := p.counterpartMarker(zg, "7000370"); ok {
+		t.Fatalf("zip counterpart %q", other)
+	}
+}
+
+// TestCountdownCooldown: one public countdown per channel per cooldown.
+func TestCountdownCooldown(t *testing.T) {
+	var z zipState
+	if !z.claimShow("c", rezipNow) || z.claimShow("c", rezipNow.Add(time.Minute)) || !z.claimShow("d", rezipNow) {
+		t.Fatal("cooldown per channel")
+	}
+	if !z.claimShow("c", rezipNow.Add(countdownCooldown)) {
+		t.Fatal("allowed again after the cooldown")
+	}
+}
+
+// TestSweepLeavesZipsOut: the evasion sweep's bounded list skips the bag.
+func TestSweepLeavesZipsOut(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := zs.ZipConfig(context.Background(), zg)
+	if got, _ := store.ActiveJails(context.Background(), zg, rezipNow, p.zipCopy(zg)); len(got) != 0 {
+		t.Fatalf("zip rows in the sweep: %+v (bag %s)", got, cfg.CopyRoleID)
+	}
+}
+
+// TestOnlyTheRezippeningOpensToUnzip: a mod's /zip, and a row on the bag
+// that the rezippening did not write, stay shut to /unzip.
+func TestOnlyTheRezippeningOpensToUnzip(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMember(zg, "7000140", []string{human, "7000302"})
+	handlerSession(t)
+	p.handleZip(context.Background(), topInteraction("zip", userArg("user", "7000140")))
+	cfg, _ := zs.ZipConfig(context.Background(), zg)
+	rt := handlerSession(t)
+	p.handleUnzip(context.Background(), topInteraction("unzip"))
+	if got := holds(t, ops, "7000140"); !slices.Equal(got, []string{cfg.CopyRoleID}) || !rt.said("Not zipped") {
+		t.Fatalf("a hand zip must not open to /unzip: holds %v", got)
+	}
+	for _, rec := range []JailRecord{
+		{JailedBy: core.ActorSystem, Reason: "something else"},
+		{JailedBy: "7000101", Reason: rezipReason},
+		{JailedBy: core.ActorSystem, Reason: rezipReason, JailRoleID: "7000999"},
+	} {
+		if rec.JailRoleID == "" {
+			rec.JailRoleID = cfg.CopyRoleID
+		}
+		if p.selfUnzippable(zg, rec) {
+			t.Fatalf("%+v should not be self-unzippable", rec)
+		}
+	}
+	_ = store.DeleteJail(context.Background(), zg, "7000140")
+}
+
+func zipMessage(user string, roles ...string) discord.Message {
+	g := core.ID(zg)
+	return discord.Message{ID: 9000001, ChannelID: core.ID(zipRoom), GuildID: &g,
+		Author: discord.User{ID: core.ID(user)}, Member: &discord.Member{RoleIDs: core.IDs(roles)}}
+}
+
+func waitSends(ops *fakeOps, n int) int {
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		ops.mu.Lock()
+		got := len(ops.dmSends)
+		ops.mu.Unlock()
+		if got >= n {
+			return got
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	ops.mu.Lock()
+	defer ops.mu.Unlock()
+	return len(ops.dmSends)
+}
+
+// TestNudgeOnPost: a member the rezippening bagged who posts gets one reply
+// pointing at /unzip, as a reply to their message, then nothing for the
+// next hour; a hand-zipped member and an ordinary one get nothing.
+func TestNudgeOnPost(t *testing.T) {
+	p, ops, _, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	ops.setMember(zg, "7000141", []string{human})
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	handlerSession(t)
+	p.handleZip(context.Background(), topInteraction("zip", userArg("user", "7000141")))
+	cfg, _ := zs.ZipConfig(context.Background(), zg)
+
+	p.HandleMessage(zipMessage("7000140", cfg.CopyRoleID))
+	if waitSends(ops, 1) != 1 {
+		t.Fatal("expected one reply")
+	}
+	ops.mu.Lock()
+	sent := ops.dmSends[0]
+	ops.mu.Unlock()
+	if sent.channelID != zipRoom || !strings.Contains(sent.data.Content, "/unzip") || sent.data.MessageReference == nil {
+		t.Fatalf("reply: %+v", sent)
+	}
+	p.HandleMessage(zipMessage("7000140", cfg.CopyRoleID))
+	p.HandleMessage(zipMessage("7000141", cfg.CopyRoleID))
+	p.HandleMessage(zipMessage("7000150", human))
+	if waitSends(ops, 2) != 1 { // waits out the deadline: nothing more may arrive
+		t.Fatal("no second reply within the hour, none for a hand zip or an ordinary member")
 	}
 }

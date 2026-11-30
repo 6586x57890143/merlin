@@ -508,7 +508,7 @@ func (p *Plugin) setScript(ctx context.Context, ix *core.Ix, name string, enable
 		return fmt.Sprintf("✗ Failed to change script: %v", err)
 	}
 	if name == scriptZip {
-		p.reconcileRezip(ix.GuildID, enabled)
+		p.reconcileRezip(ctx, ix.GuildID, enabled, enabled)
 	}
 	if !enabled {
 		p.auditScript(ctx, ix, "roles.script_disabled", name)
@@ -541,7 +541,7 @@ func (p *Plugin) setScript(ctx context.Context, ix *core.Ix, name string, enable
 var scriptAbout = map[string]string{
 	scriptJoinRole: "New members get the member role and the join roles 15 seconds after joining, except roles they already hold and nothing for anyone jailed or on vacation. Joins from now on only.",
 	scriptZip: "Every Monday at 05:30 UTC, members with the access role who were quiet for the window on the Zip page lose their roles to merlin's copy of the ziploc bag, and get them back with /unzip. " +
-		"Mods can bag somebody with /zip. Nothing goes on anyone's rapsheet.",
+		"Mods can bag somebody with /zip, which only a mod undoes (/roles release). Nothing goes on anyone's rapsheet.",
 	scriptVacation: "/roles vacation does what /roles jail does with the island's role as the marker. merlin hides every channel from that role except the vacation list, applying read-only or conversation access to listed channels.",
 	scriptEternalRole: "merlin keeps a copy of each eternal role as it was when added: given back if removed, recreated if deleted, " +
 		"a fresh copy placed above it if edited. Only the server owner can choose them.",
@@ -623,6 +623,6 @@ func (p *Plugin) Help() core.Help {
 	return core.Help{
 		Title: "Roles",
 		Line:  "jail, vacation and temporary roles",
-		About: "`/unzip` lets you out of the ziploc bag with all your roles back, and `/rezippening` counts down to the next weekly bagging of quiet members, where a server has the zip script on. `/roles jail` takes away someone's roles for a while and gives them back on their own when the time is up; leaving and rejoining doesn't shake it. `/roles vacation` is the same thing with a nicer room. `/roles grant` hands out one role, optionally for a while. what a jailed member can still see, the roles new members get, and the scripts all live on `/roles settings`.",
+		About: "`/unzip` lets you out of the ziploc bag with all your roles back if the weekly rezippening put you there, and `/rezippening` counts down to the next weekly bagging of quiet members, where a server has the zip script on. `/roles jail` takes away someone's roles for a while and gives them back on their own when the time is up; leaving and rejoining doesn't shake it. `/roles vacation` is the same thing with a nicer room. `/roles grant` hands out one role, optionally for a while. what a jailed member can still see, the roles new members get, and the scripts all live on `/roles settings`.",
 	}
 }

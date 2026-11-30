@@ -188,6 +188,7 @@ const (
 	KeyZipNotZipped Key = "zip.not_zipped"
 	KeyZipCountdown Key = "zip.countdown"
 	KeyZipOff       Key = "zip.off"
+	KeyZipNudge     Key = "zip.nudge"
 )
 
 // Register is how much personality a surface gets.
@@ -616,6 +617,7 @@ var specs = map[Key]spec{
 	KeyRecapNotVotable:  {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i can't take a vote on that one anymore. it's too old, or it isn't a recap"},
 	KeyZipUnzipped:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're out of the bag and your roles are back"},
 	KeyZipNotZipped:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're not in a bag i can open"},
+	KeyZipNudge:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're in the ziploc bag. type /unzip to get your roles back"},
 	KeyZipOff:           {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no rezippening in this server"},
 	KeyZipCountdown: {
 		register: RegisterPlayful,

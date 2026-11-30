@@ -66,3 +66,20 @@ zip.off:
   - "no zipper on this server. you're safe"
   # blunt
   - "no rezippening here"
+
+# Said as a reply, in the channel, to a member the rezippening bagged who
+# has just posted somewhere they can still see. At most once an hour each.
+# Every line must say /unzip: it is the whole point of the reply.
+zip.nudge:
+  # calm
+  - "you're in the ziploc bag for being quiet a while. type /unzip and everything comes back"
+  - "welcome back. you were bagged while you were away, /unzip gets your roles back"
+  - "you're still zipped from the rezippening. /unzip lets you out"
+  # neutral
+  - "you're in the bag. /unzip restores your roles"
+  - "zipped for inactivity. use /unzip to get back in"
+  # witty
+  - "talking from inside the bag? /unzip and come out properly"
+  - "i can hear you through the plastic. /unzip"
+  # blunt
+  - "you're zipped. /unzip"

@@ -171,3 +171,32 @@ func TestZipStoreThroughPostgres(t *testing.T) {
 		t.Fatalf("prune: %v", got)
 	}
 }
+
+// TestZipRowsThroughPostgres: the sweep's list leaves the bag out, and a
+// remade bag takes every row with it, past any bound.
+func TestZipRowsThroughPostgres(t *testing.T) {
+	pool := dbtest.Pool(t)
+	store := NewPostgresStore(pool)
+	ctx, guild := context.Background(), t.Name()
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM role_jails WHERE guild_id=$1`, guild) })
+	now := time.Now()
+	for i := range maxActiveJailChecks + 5 {
+		if err := store.InsertJail(ctx, JailRecord{GuildID: guild, UserID: "z" + strconv.Itoa(i), JailRoleID: "bag", JailedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.InsertJail(ctx, JailRecord{GuildID: guild, UserID: "j", JailRoleID: "nest", JailedAt: now.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.ActiveJails(ctx, guild, now, "bag")
+	if err != nil || len(got) != 1 || got[0].UserID != "j" {
+		t.Fatalf("sweep list: %+v %v", got, err)
+	}
+	moved, err := store.RetargetJails(ctx, guild, "bag", "bag2")
+	if err != nil || len(moved) != maxActiveJailChecks+5 {
+		t.Fatalf("moved %d %v", len(moved), err)
+	}
+	if rec, _, _ := store.GetJail(ctx, guild, "j"); rec.JailRoleID != "nest" {
+		t.Fatal("retarget touched another marker")
+	}
+}

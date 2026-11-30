@@ -594,6 +594,9 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	// GUILD_MESSAGES delivers without any privileged intent. A map write
 	// under a lock.
 	onMessage := []func(discord.Message){statisticsPlugin.HandleMessage}
+	// The zip script reminds a bagged member who posts that /unzip lets
+	// them out. Reads only the author's roles, never the text.
+	onMessage = append(onMessage, rolesPlugin.HandleMessage)
 	var onEdit []func(discord.Message)
 	// Voice time is booked from channel changes (member, channel, hour;
 	// never a session log). Same map write under the same lock. The state

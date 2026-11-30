@@ -695,7 +695,8 @@ func (p *Plugin) Perms(string) discord.Permissions {
 }
 
 // Active is everyone who posted or sat in voice in guildID since since, for
-// the roles plugin's zip script, and when counting began here. Zero
+// the roles plugin's zip script, and the earliest instant the counts still
+// cover: when counting began, or the retention cutoff if later. Zero
 // counting time means the counts speak for nothing: this plugin is off in
 // the guild, or has never counted it. A caller deciding who has gone quiet
 // must check that counting began before since, or everyone it did not see
@@ -709,10 +710,6 @@ func (p *Plugin) Active(ctx context.Context, guildID string, since time.Time) (m
 	if !p.enabled(guildID) {
 		return nil, time.Time{}, nil
 	}
-	cfg, err := p.store.Config(ctx, guildID)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
 	rows, err := p.store.Report(ctx, guildID, "", since, p.now().Add(time.Hour))
 	if err != nil {
 		return nil, time.Time{}, err
@@ -723,5 +720,7 @@ func (p *Plugin) Active(ctx context.Context, guildID string, since time.Time) (m
 			out[r.UserID] = true
 		}
 	}
-	return out, cfg.LiveSince, nil
+	// Rows older than the guild's retention are pruned, so the counts speak
+	// only from the later of the two (memberCoverage's rule).
+	return out, p.memberCoverage(ctx, guildID, p.now()), nil
 }
