@@ -720,16 +720,51 @@ func (p *Plugin) Active(ctx context.Context, guildID string, since time.Time) (m
 			out[r.UserID] = true
 		}
 	}
-	// Rows older than the guild's retention are pruned, so the counts speak
-	// only from the later of the two (memberCoverage's rule).
-	return out, p.memberCoverage(ctx, guildID, p.now()), nil
+	return out, p.counted(ctx, guildID), nil
 }
 
-// Coverage is Active's second answer alone, without reading any counts:
-// for a settings page that only says whether the window is covered.
+// Coverage is Active's second answer alone: for a settings page that only
+// says whether the window is covered.
 func (p *Plugin) Coverage(ctx context.Context, guildID string) time.Time {
 	if !p.enabled(guildID) {
 		return time.Time{}
 	}
-	return p.memberCoverage(ctx, guildID, p.now())
+	return p.counted(ctx, guildID)
+}
+
+// counted is the earliest instant from which the counts can be trusted to
+// mean silence: the later of counting's start and the retention cutoff
+// (memberCoverage), and after the last whole UTC day in which nothing at
+// all was counted. live_since is set once and survives the plugin being
+// turned off, so a stretch with it off has no rows and looks like a server
+// where nobody spoke; an empty day is read as that, never as a quiet one.
+// Zero when unreadable.
+//
+// ponytail: an off stretch shorter than a day, or one on a server that
+// posted in it some other way, isn't caught. Record enable times if that
+// ever matters.
+func (p *Plugin) counted(ctx context.Context, guildID string) time.Time {
+	now := p.now()
+	from := p.memberCoverage(ctx, guildID, now)
+	if from.IsZero() {
+		return from
+	}
+	days, err := p.store.Days(ctx, guildID, "", from, now)
+	if err != nil {
+		p.log.Error("statistics: read days for coverage", "guild", guildID, "err", err)
+		return time.Time{}
+	}
+	seen := make(map[time.Time]bool, len(days))
+	for _, d := range days {
+		if d.Messages > 0 || d.VoiceSeconds > 0 {
+			seen[d.Day.UTC().Truncate(24*time.Hour)] = true
+		}
+	}
+	const day = 24 * time.Hour
+	for d := from.UTC().Truncate(day).Add(day); !d.Add(day).After(now); d = d.Add(day) {
+		if !seen[d] {
+			from = d.Add(day)
+		}
+	}
+	return from
 }

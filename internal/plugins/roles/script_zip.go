@@ -63,6 +63,9 @@ const actionZip = "roles.zip"
 // open themselves (selfUnzippable).
 const rezipReason = "rezippening"
 
+// zipHandReason is the reason a mod's /zip writes.
+const zipHandReason = "zipped by hand"
+
 // zipNudgeEvery is how often a bagged member who posts is reminded.
 const zipNudgeEvery = time.Hour
 
@@ -306,18 +309,15 @@ func (p *Plugin) loadZip(guildID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), stateWriteTimeout)
 	defer cancel()
 	p.zipBags(guildID)
-	p.reconcileRezip(ctx, guildID, p.scriptOn(ctx, guildID, scriptZip), false)
+	p.reconcileRezip(guildID, p.scriptOn(ctx, guildID, scriptZip))
 }
 
 // reconcileRezip registers the rezippening where the script is on and
-// drops it where it is off: a job exists only where it has work. seed is
-// set when an admin has just turned the script on: a job the scheduler has
-// never seen is due at once, and on a Monday morning that would be a real
-// rezippening nobody was warned of, so the first one waits for next week:
-// the job is seeded as though the coming one had already run.
-// A restart does not seed, so the scheduler's own record of the last run
-// stands. The run also skips a week it is too late for (rezipLateness).
-func (p *Plugin) reconcileRezip(ctx context.Context, guildID string, on, seed bool) {
+// drops it where it is off: a job exists only where it has work. A job the
+// scheduler has never seen is due at once; the run itself refuses before
+// the guild's first_run_at (a day after the script was turned on) and past
+// rezipLateness, so registering never bags anyone by itself.
+func (p *Plugin) reconcileRezip(guildID string, on bool) {
 	key := scheduler.JobKey(guildID, rezipJob)
 	p.zip.regMu.Lock()
 	defer p.zip.regMu.Unlock()
@@ -333,11 +333,6 @@ func (p *Plugin) reconcileRezip(ctx context.Context, guildID string, on, seed bo
 			return
 		}
 		p.zip.registered[guildID] = true
-		if seed {
-			if err := p.sched.Seed(ctx, key, rezipSchedule.Next(p.now())); err != nil {
-				p.log.Error("roles: zip: seed rezippening", "guild", guildID, "err", err)
-			}
-		}
 	case !on && p.zip.registered[guildID]:
 		if err := p.sched.Unregister(key); err != nil {
 			p.log.Error("roles: zip: unregister rezippening", "guild", guildID, "err", err)
@@ -345,6 +340,27 @@ func (p *Plugin) reconcileRezip(ctx context.Context, guildID string, on, seed bo
 		}
 		delete(p.zip.registered, guildID)
 	}
+}
+
+// zipFirstRun sets guildID's first rezippening to the first one at least
+// a day from now.
+func (p *Plugin) zipFirstRun(ctx context.Context, guildID string) error {
+	if p.zips == nil {
+		return errors.New("the zip script isn't wired in this deployment")
+	}
+	return p.zips.SetZipFirstRun(ctx, guildID, rezipSchedule.Next(p.now().Add(24*time.Hour)))
+}
+
+// nextRezip is the rezippening members should be told about: the next one
+// that will actually run, given the guild's first.
+func (p *Plugin) nextRezip(ctx context.Context, guildID string) time.Time {
+	from := p.now()
+	if p.zips != nil {
+		if cfg, err := p.zips.ZipConfig(ctx, guildID); err == nil && cfg.FirstRunAt != nil && cfg.FirstRunAt.After(from) {
+			from = cfg.FirstRunAt.Add(-time.Minute)
+		}
+	}
+	return rezipSchedule.Next(from)
 }
 
 // accessRole is the role that lets a member into the server's main rooms:
@@ -566,11 +582,14 @@ func (p *Plugin) remakeOrForget(ctx context.Context, guildID, roleID string) {
 	// strands nobody.
 	if !p.scriptOn(ctx, guildID, scriptZip) {
 		if held, err := p.zips.Zipped(ctx, guildID, roleID); err == nil && !held {
-			if err := p.zips.SetZipCopy(ctx, guildID, "", ""); err != nil {
+			// A retired bag with rows still to move keeps its name, or those
+			// rows would stop reading as zips.
+			prev := p.zipBags(guildID).prev
+			if err := p.zips.SetZipCopy(ctx, guildID, "", prev); err != nil {
 				p.log.Error("roles: zip: forget the deleted bag", "guild", guildID, "err", err)
 				return
 			}
-			p.zip.set(guildID, zipRoles{})
+			p.zip.set(guildID, zipRoles{prev: prev})
 			return
 		}
 	}
@@ -619,6 +638,10 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 	if err != nil {
 		return err
 	}
+	if cfg.FirstRunAt == nil || now.Before(cfg.FirstRunAt.Add(-time.Minute)) {
+		// Turned on less than a day before this one: the first is next week.
+		return nil
+	}
 	access := p.accessRole(guildID)
 	if access == "" {
 		return p.rezipSkip(ctx, guildID, "no member role is set, so there is nobody to bag: set it on `/roles settings`")
@@ -651,7 +674,11 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 	if err != nil {
 		return err
 	}
-	quiet, complete, err := p.quietMembers(guildID, access, since, active, unzipped)
+	staff, err := p.staffTest(guildID)
+	if err != nil {
+		return fmt.Errorf("roles: zip: read roles: %w", err)
+	}
+	quiet, complete, err := p.quietMembers(guildID, access, since, active, unzipped, staff)
 	if err != nil {
 		return fmt.Errorf("roles: zip: list members: %w", err)
 	}
@@ -699,7 +726,7 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 // unzipped since then, not a bot, and someone an automatic action may
 // touch (CanModerate with no actor refuses staff). complete is false when
 // the list ran out of pages.
-func (p *Plugin) quietMembers(guildID, access string, since time.Time, active, unzipped map[string]bool) (out []jailTarget, complete bool, err error) {
+func (p *Plugin) quietMembers(guildID, access string, since time.Time, active, unzipped map[string]bool, staff func([]string) bool) (out []jailTarget, complete bool, err error) {
 	var after snowflake.ID
 	for range maxMemberScanPages {
 		page, err := p.ops(guildID).GetMembers(core.ID(guildID), memberPageSize, after)
@@ -713,7 +740,7 @@ func (p *Plugin) quietMembers(guildID, access string, since time.Time, active, u
 			case m.User.ID == 0, m.User.Bot, m.User.ID == p.botID,
 				!slices.Contains(roles, access),
 				m.JoinedAt == nil || !m.JoinedAt.Before(since),
-				active[id], unzipped[id]:
+				active[id], unzipped[id], staff(roles):
 				continue
 			}
 			if p.perms.CanModerate(guildID, nil, id, roles) != nil {
@@ -730,6 +757,34 @@ func (p *Plugin) quietMembers(guildID, access string, since time.Time, active, u
 		after = page[len(page)-1].User.ID
 	}
 	return out, false, nil
+}
+
+// zipStaffPerms are the guild permissions that make somebody staff for the
+// rezippening: anyone who moderates. CanModerate with no actor only refuses
+// admins, and a quiet mod is the last person to strip of their roles.
+const zipStaffPerms = discord.PermissionAdministrator | discord.PermissionManageGuild | discord.PermissionManageRoles |
+	discord.PermissionManageChannels | discord.PermissionModerateMembers | discord.PermissionManageMessages |
+	discord.PermissionKickMembers | discord.PermissionBanMembers
+
+// staffTest reports, for a member's roles, whether they hold a mod role or
+// any role granting zipStaffPerms.
+func (p *Plugin) staffTest(guildID string) (func([]string) bool, error) {
+	roles, err := p.ops(guildID).GetRoles(core.ID(guildID))
+	if err != nil {
+		return nil, err
+	}
+	staff := map[string]bool{}
+	for _, r := range roles {
+		if r.Permissions&zipStaffPerms != 0 {
+			staff[r.ID.String()] = true
+		}
+	}
+	for _, id := range p.jailChannelConfig.ModRoleIDs(guildID) {
+		staff[id] = true
+	}
+	return func(held []string) bool {
+		return slices.ContainsFunc(held, func(id string) bool { return staff[id] })
+	}, nil
 }
 
 func (p *Plugin) auditZip(ctx context.Context, guildID, actor, action, detail string) {
@@ -814,10 +869,20 @@ func (p *Plugin) handleZip(ctx context.Context, ix *core.Ix) {
 	failed = append(failed, res.failed...)
 	var zipped []string
 	for _, t := range allowed {
-		_, err := p.applyJail(ctx, ix.GuildID, copyID, t, foreverSentence, actorID(ix), "zipped by hand")
+		_, err := p.applyJail(ctx, ix.GuildID, copyID, t, foreverSentence, actorID(ix), zipHandReason)
 		switch {
 		case errors.Is(err, ErrAlreadyJailed):
-			failed = append(failed, t.userID+": already jailed, on vacation or zipped")
+			// Bagged by the rezippening already: the mod's zip takes over the
+			// row, so /unzip no longer opens it.
+			if rec, ok, gerr := p.store.GetJail(ctx, ix.GuildID, t.userID); gerr == nil && ok && p.selfUnzippable(ix.GuildID, rec) {
+				if rerr := p.store.RestampJail(ctx, ix.GuildID, t.userID, actorID(ix), zipHandReason, p.now()); rerr != nil {
+					failed = append(failed, fmt.Sprintf("%s: %v", t.userID, rerr))
+					continue
+				}
+				zipped = append(zipped, t.userID)
+				continue
+			}
+			failed = append(failed, t.userID+": already jailed, on vacation or zipped by a mod")
 		case err != nil:
 			failed = append(failed, fmt.Sprintf("%s: %v", t.userID, err))
 		default:
@@ -926,7 +991,20 @@ func (p *Plugin) unzipGuard(guildID, sourceRoleID string) releaseGuard {
 				return false, errNotUnzippable
 			}
 		}
-		return true, nil
+		// Merlin's gap only: the row is on the retired bag, or its bag no
+		// longer exists. A bag that exists and isn't on them was taken off by
+		// hand, and that is left to /roles release.
+		if now.JailRoleID == p.zipBags(guildID).prev {
+			return true, nil
+		}
+		roles, err := p.ops(guildID).GetRoles(core.ID(guildID))
+		if err != nil {
+			return false, err
+		}
+		if findRole(roles, now.JailRoleID) == nil {
+			return true, nil
+		}
+		return false, errNotUnzippable
 	}
 }
 
@@ -942,7 +1020,7 @@ func (p *Plugin) handleRezippening(ctx context.Context, ix *core.Ix) {
 		return
 	}
 	now := p.now()
-	next := rezipSchedule.Next(now)
+	next := p.nextRezip(ctx, ix.GuildID)
 	if !p.zip.claimShow(ix.GuildID, now) {
 		// Shown here a moment ago: the live timestamp, privately, rather
 		// than another public gif.
@@ -992,7 +1070,7 @@ func (p *Plugin) zipParts(ctx context.Context, guildID string, canSet bool) []di
 		return []discord.ContainerSubComponent{ui.Text(fmt.Sprintf("✗ Couldn't read the zip settings: %v", err))}
 	}
 	now := p.now()
-	next := rezipSchedule.Next(now)
+	next := p.nextRezip(ctx, guildID)
 	rows := [][2]string{
 		{"Bag", orNone(core.MentionRole(cfg.CopyRoleID), "not made yet")},
 		{"Access role", orNone(core.MentionRole(p.accessRole(guildID)), "none set (Jail page, member role)")},

@@ -550,7 +550,8 @@ func (p *Plugin) reapplyEvadedJails(ctx context.Context, guildID string) error {
 	// Zips are left out: being bagged is no sentence to escape, and the
 	// bag's rows would push real jails past the bound. A rejoining zipped
 	// member is still re-bagged by HandleMemberJoin.
-	active, err := p.store.ActiveJails(ctx, guildID, p.now(), p.zipCopy(guildID))
+	bags := p.zipBags(guildID)
+	active, err := p.store.ActiveJails(ctx, guildID, p.now(), bags.copy, bags.prev)
 	if err != nil {
 		return fmt.Errorf("roles sweep: query active jails: %w", err)
 	}

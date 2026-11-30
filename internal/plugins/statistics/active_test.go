@@ -7,16 +7,20 @@ import (
 )
 
 // TestActiveSaysWhatTheCountsCover: who posted in the window, and coverage
-// from the later of counting's start and the retention cutoff, since rows
-// older than retention are gone and their silence is not real.
+// from the latest of counting's start, the retention cutoff, and the day
+// after the last whole day in which nothing was counted at all.
 func TestActiveSaysWhatTheCountsCover(t *testing.T) {
 	store := newFakeStore()
 	p := newTestPlugin(store, nil)
 	now := p.now()
+	// Somebody every day for a month, so no day reads as not counting.
+	for d := 1; d <= 30; d++ {
+		store.hourly[bucketKey{"1", "c", "regular", now.AddDate(0, 0, -d).Truncate(time.Hour)}] = 1
+	}
 	store.hourly[bucketKey{"1", "c", "talker", now.Add(-2 * time.Hour).Truncate(time.Hour)}] = 3
 	store.hourly[bucketKey{"1", "c", "old", now.AddDate(0, 0, -20).Truncate(time.Hour)}] = 1
-	store.config["1"] = Config{GuildID: "1", RetentionDays: 3, LiveSince: now.AddDate(0, -6, 0)}
 
+	store.config["1"] = Config{GuildID: "1", RetentionDays: 3, LiveSince: now.AddDate(0, -6, 0)}
 	active, covered, err := p.Active(context.Background(), "1", now.AddDate(0, 0, -7))
 	if err != nil {
 		t.Fatal(err)
@@ -28,8 +32,28 @@ func TestActiveSaysWhatTheCountsCover(t *testing.T) {
 		t.Fatalf("covered from %v, want the retention cutoff %v", covered, want)
 	}
 
-	store.config["1"] = Config{GuildID: "1", RetentionDays: 90, LiveSince: now.AddDate(0, 0, -30)}
-	if _, covered, _ := p.Active(context.Background(), "1", now); !covered.Equal(now.AddDate(0, 0, -30)) {
-		t.Fatalf("covered from %v, want live_since", covered)
+	store.config["1"] = Config{GuildID: "1", RetentionDays: 90, LiveSince: now.AddDate(0, 0, -25)}
+	if got := p.Coverage(context.Background(), "1"); !got.Equal(now.AddDate(0, 0, -25)) {
+		t.Fatalf("covered from %v, want live_since", got)
+	}
+}
+
+// TestCoverageSkipsPastAnEmptyDay: statistics off for a while leaves whole
+// days with nothing, which must not read as a server where nobody spoke.
+func TestCoverageSkipsPastAnEmptyDay(t *testing.T) {
+	store := newFakeStore()
+	p := newTestPlugin(store, nil)
+	now := p.now()
+	day := 24 * time.Hour
+	for d := 1; d <= 30; d++ {
+		if d == 5 || d == 6 {
+			continue // off for two days
+		}
+		store.hourly[bucketKey{"1", "c", "regular", now.AddDate(0, 0, -d).Truncate(time.Hour)}] = 1
+	}
+	store.config["1"] = Config{GuildID: "1", RetentionDays: 90, LiveSince: now.AddDate(0, 0, -25)}
+	got := p.Coverage(context.Background(), "1")
+	if want := now.AddDate(0, 0, -5).Truncate(day).Add(day); !got.Equal(want) {
+		t.Fatalf("covered from %v, want the day after the gap %v", got, want)
 	}
 }

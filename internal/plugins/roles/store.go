@@ -95,11 +95,11 @@ type Store interface {
 	DueJails(ctx context.Context, guildID string, now time.Time) ([]JailRecord, error)
 	// ActiveJails returns jails still in force (not yet due, or indefinite):
 	// the ones a member could still be trying to escape by leaving and
-	// rejoining. Bounded; see maxActiveJailChecks. Rows on the marker
-	// except are left out ("" leaves out nothing): the zip script's bag
-	// holds hundreds of indefinite rows that would otherwise crowd real
-	// jails off the end of the bound.
-	ActiveJails(ctx context.Context, guildID string, now time.Time, except string) ([]JailRecord, error)
+	// rejoining. Bounded; see maxActiveJailChecks. Rows on the markers in
+	// except are left out: the zip script's bags hold hundreds of
+	// indefinite rows that would otherwise crowd real jails off the end of
+	// the bound.
+	ActiveJails(ctx context.Context, guildID string, now time.Time, except ...string) ([]JailRecord, error)
 	// RetargetJails moves every row on marker from to marker to, in one
 	// statement and unbounded, returning whose rows moved. Only the zip
 	// script uses it, when its bag is remade (script_zip.go).
@@ -305,11 +305,14 @@ func (s *pgStore) RetargetJails(ctx context.Context, guildID, from, to string) (
 	return ids, nil
 }
 
-func (s *pgStore) ActiveJails(ctx context.Context, guildID string, now time.Time, except string) ([]JailRecord, error) {
+func (s *pgStore) ActiveJails(ctx context.Context, guildID string, now time.Time, except ...string) ([]JailRecord, error) {
+	if except == nil {
+		except = []string{}
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT user_id, snapshot_role_ids, jail_role_id, jailed_at, release_at, jailed_by, reason
 		FROM role_jails
-		WHERE guild_id = $1 AND (release_at IS NULL OR release_at > $2) AND jail_role_id <> $4
+		WHERE guild_id = $1 AND (release_at IS NULL OR release_at > $2) AND jail_role_id <> ALL($4)
 		ORDER BY jailed_at DESC
 		LIMIT $3
 	`, guildID, now, maxActiveJailChecks, except)

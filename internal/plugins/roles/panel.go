@@ -504,11 +504,19 @@ func (p *Plugin) setScript(ctx context.Context, ix *core.Ix, name string, enable
 	if p.scripts == nil {
 		return "✗ This deployment has no script store."
 	}
+	if name == scriptZip && enabled {
+		// The first rezippening is at least a day away, so turning the script
+		// on never bags anyone without warning. Written before the switch, so
+		// a failure leaves the script off rather than on with no date.
+		if err := p.zipFirstRun(ctx, ix.GuildID); err != nil {
+			return fmt.Sprintf("✗ Failed to change script: %v", err)
+		}
+	}
 	if err := p.scripts.SetEnabled(ctx, ix.GuildID, name, enabled); err != nil {
 		return fmt.Sprintf("✗ Failed to change script: %v", err)
 	}
 	if name == scriptZip {
-		p.reconcileRezip(ctx, ix.GuildID, enabled, enabled)
+		p.reconcileRezip(ix.GuildID, enabled)
 	}
 	if !enabled {
 		p.auditScript(ctx, ix, "roles.script_disabled", name)

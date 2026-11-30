@@ -94,6 +94,9 @@ type JailChannelConfig interface {
 	RemoveVacationConversationChannel(ctx context.Context, guildID, channelID string) error
 	// The ordinary member role used by the join-role script.
 	MemberRoleID(guildID string) string
+	// ModRoleIDs are the guild's mod roles; the zip script never bags
+	// anyone holding one (script_zip.go).
+	ModRoleIDs(guildID string) []string
 	SetMemberRole(ctx context.Context, guildID, roleID string) error
 	// The extra roles the join-role script gives a new member besides
 	// MemberRoleID (script_joinrole.go).

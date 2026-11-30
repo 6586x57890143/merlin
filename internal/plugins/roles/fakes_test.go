@@ -850,7 +850,7 @@ func (f *fakeStore) RetargetJails(_ context.Context, guildID, from, to string) (
 	return out, nil
 }
 
-func (f *fakeStore) ActiveJails(ctx context.Context, guildID string, now time.Time, except string) ([]JailRecord, error) {
+func (f *fakeStore) ActiveJails(ctx context.Context, guildID string, now time.Time, except ...string) ([]JailRecord, error) {
 	if f.activeJailsErr != nil {
 		return nil, f.activeJailsErr
 	}
@@ -858,7 +858,7 @@ func (f *fakeStore) ActiveJails(ctx context.Context, guildID string, now time.Ti
 	defer f.mu.Unlock()
 	var out []JailRecord
 	for _, rec := range f.jails {
-		if rec.GuildID == guildID && (rec.ReleaseAt == nil || rec.ReleaseAt.After(now)) && rec.JailRoleID != except {
+		if rec.GuildID == guildID && (rec.ReleaseAt == nil || rec.ReleaseAt.After(now)) && !slices.Contains(except, rec.JailRoleID) {
 			out = append(out, rec)
 		}
 	}
@@ -936,6 +936,7 @@ func (f *fakeStore) ListGrants(ctx context.Context, guildID, userID string) ([]G
 // --- fakeSettings: in-memory JailChannelConfig ---
 
 type fakeSettings struct {
+	modRoles             map[string][]string
 	mu                   sync.Mutex
 	allowed              map[string][]string // guildID -> channel IDs
 	conversation         map[string][]string
@@ -1076,6 +1077,12 @@ func (f *fakeSettings) RemoveVacationAllowedChannel(ctx context.Context, guildID
 	defer f.mu.Unlock()
 	f.vacationAllowed[guildID] = slices.DeleteFunc(f.vacationAllowed[guildID], func(id string) bool { return id == channelID })
 	return nil
+}
+
+func (f *fakeSettings) ModRoleIDs(guildID string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.modRoles[guildID]
 }
 
 func (f *fakeSettings) MemberRoleID(guildID string) string {
