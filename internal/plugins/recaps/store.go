@@ -86,8 +86,8 @@ type Store interface {
 	// Settle ends candidate's tournament: adopted or dropped. It does
 	// nothing if the candidate is no longer the one that competed.
 	Settle(ctx context.Context, guildID, candidate string, adopt bool, at time.Time) (bool, error)
-	// Played notes a tournament that settled nothing.
-	Played(ctx context.Context, guildID string, at time.Time) error
+	// Played notes a tournament that settled nothing, if candidate still waits.
+	Played(ctx context.Context, guildID, candidate string, at time.Time) error
 	// ResetNotes clears the notes and counts only feedback after at.
 	ResetNotes(ctx context.Context, guildID string, at time.Time) error
 	// PruneBefore is audit.Pruner.
@@ -236,7 +236,7 @@ func (s *pgStore) Vote(ctx context.Context, guildID, messageID, userID string, u
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (guild_id, message_id, user_id) DO UPDATE SET
 			useful = COALESCE(EXCLUDED.useful, f.useful),
-			noise = CASE WHEN $7 THEN EXCLUDED.noise ELSE f.noise END,
+			noise = CASE WHEN $7 THEN ARRAY(SELECT DISTINCT unnest(f.noise || EXCLUDED.noise) ORDER BY 1) ELSE f.noise END,
 			at = EXCLUDED.at`, guildID, messageID, userID, useful, n, at, noise != nil); err != nil {
 		return fmt.Errorf("recaps store: vote: %w", err)
 	}
@@ -307,8 +307,8 @@ func (s *pgStore) ResetNotes(ctx context.Context, guildID string, at time.Time) 
 	return nil
 }
 
-func (s *pgStore) Played(ctx context.Context, guildID string, at time.Time) error {
-	if _, err := s.pool.Exec(ctx, `UPDATE recaps_config SET tournament_at = $2 WHERE guild_id = $1`, guildID, at); err != nil {
+func (s *pgStore) Played(ctx context.Context, guildID, candidate string, at time.Time) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE recaps_config SET tournament_at = $2 WHERE guild_id = $1 AND candidate_notes = $3`, guildID, at, candidate); err != nil {
 		return fmt.Errorf("recaps store: played: %w", err)
 	}
 	return nil
@@ -316,7 +316,9 @@ func (s *pgStore) Played(ctx context.Context, guildID string, at time.Time) erro
 
 func (s *pgStore) Voters(ctx context.Context, guildID string, since time.Time) (int, error) {
 	var n int
-	if err := s.pool.QueryRow(ctx, `SELECT count(DISTINCT user_id) FROM recaps_feedback WHERE guild_id = $1 AND at >= $2`,
+	if err := s.pool.QueryRow(ctx, `SELECT count(DISTINCT f.user_id) FROM recaps_feedback f
+		JOIN recaps_runs r ON r.guild_id = f.guild_id AND r.message_id = f.message_id
+		WHERE f.guild_id = $1 AND f.at >= $2 AND (f.useful IS NOT NULL OR cardinality(f.noise) > 0)`,
 		guildID, since).Scan(&n); err != nil {
 		return 0, fmt.Errorf("recaps store: voters: %w", err)
 	}

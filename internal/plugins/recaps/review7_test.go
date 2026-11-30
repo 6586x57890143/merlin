@@ -149,3 +149,30 @@ func TestThePickerMatchesTheEmbed(t *testing.T) {
 		t.Fatal("the picker offers a highlight the embed doesn't show")
 	}
 }
+
+// A failed attempt starts the wait but keeps the feedback: after the wait,
+// what was said before still counts.
+func TestAFailedAttemptKeepsTheFeedback(t *testing.T) {
+	r := newRig(t)
+	r.history.posted = postedRecap()
+	r.store.runs = []Run{{GuildID: guild, ChannelID: general, MessageID: "500", CreatedAt: now, Highlights: 2}}
+	r.engine.out = "not json"
+	for _, u := range []string{"1", "2", "3", "4", "5"} {
+		r.click(t, u, voteUp, "500")
+	}
+	r.store.cfg.ProposedAt = now.Add(-25 * time.Hour)
+	r.engine.out = notesJSON("leave out greetings")
+	r.click(t, "6", voteUp, "500")
+	if r.store.cfg.Candidate == "" {
+		t.Fatal("the feedback before a failed attempt was thrown away")
+	}
+}
+
+// A reset during a tournament isn't undone by it.
+func TestPlayedOnlyForTheCandidateThatCompeted(t *testing.T) {
+	r := newRig(t)
+	_ = r.store.Played(t.Context(), guild, "- gone", now)
+	if !r.store.cfg.TournamentAt.IsZero() {
+		t.Fatal("a tournament for a candidate since reset marked the day")
+	}
+}

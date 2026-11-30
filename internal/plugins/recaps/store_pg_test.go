@@ -112,7 +112,7 @@ func TestPostgresStore(t *testing.T) {
 	if _, err := s.Settle(ctx, g, "- b", false, day.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	ok(s.Played(ctx, g, day.Add(2*time.Hour)))
+	ok(s.Played(ctx, g, "", day.Add(2*time.Hour)))
 	c, err = s.Config(ctx, g)
 	ok(err)
 	if c.Notes != "- a" || c.Candidate != "" || !c.TournamentAt.Equal(day.Add(2*time.Hour)) {

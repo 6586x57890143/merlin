@@ -205,7 +205,7 @@ func (p *Plugin) costRows(ctx context.Context, guildID string) ([][2]string, boo
 			rows, warn = append(rows, [2]string{s.label, "unreadable"}), true
 			continue
 		}
-		rows = append(rows, [2]string{s.label, fmt.Sprintf("%s · %d posted · %d calls", dollars(sp.Cost), sp.Recaps, sp.Calls)})
+		rows = append(rows, [2]string{s.label, fmt.Sprintf("%s · %d posted · %d calls", dollars(sp.Cost-sp.Learning), sp.Recaps, sp.Calls)})
 		if s.label == "30 days" {
 			if sp.Calls > 0 {
 				rows = append(rows, [2]string{"per call", dollars((sp.Cost - sp.Learning) / float64(sp.Calls))})

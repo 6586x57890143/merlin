@@ -19,9 +19,10 @@ var errUnread = errors.New("recaps: too little could be read")
 // errUnusable is an answer with nothing in it that could be posted.
 var errUnusable = errors.New("recaps: nothing in the answer could be posted")
 
-// writeTimeout bounds one recap, reading and the call together. The
-// interaction's token lasts fifteen minutes.
-const writeTimeout = 4 * time.Minute
+// writeTimeout bounds one recap: reading, the call, and a tournament's two
+// more when one is due (due needs that much left). The interaction's token
+// lasts fifteen minutes.
+const writeTimeout = 7 * time.Minute
 
 // descriptionRoom is Discord's 4096 for an embed description, less a margin.
 const descriptionRoom = 4000
@@ -36,6 +37,8 @@ type outcome struct {
 	cost    float64
 	// learning is the part of cost a tournament spent.
 	learning float64
+	// pk is what was sent, for teaching once the recap is posted.
+	pk packed
 }
 
 // compose reads the window, as far as whoever reads dest may see it, sifts
@@ -81,7 +84,7 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	if len(o.recap.highlights) == 0 && (o.recap.offered > 0 || o.partial) {
 		return errUnusable
 	}
-	p.teach(ctx, guildID, pk, o.recap)
+	o.pk = pk
 	return nil
 }
 
@@ -130,6 +133,8 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		return
 	}
 	posted = id
+	// Taught from what was posted, after fit, never from what was cut.
+	p.teach(ctx, ix.GuildID, o.pk, o.recap)
 	// A quiet line costs nothing, so it counts against nobody.
 	if o.cost > 0 {
 		p.asked(ix.GuildID, ix.UserID)

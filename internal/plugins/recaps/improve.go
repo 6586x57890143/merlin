@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/rest"
 
 	"github.com/6586x57890143/merlin/internal/core"
 	"github.com/6586x57890143/merlin/internal/core/ui"
@@ -176,11 +177,11 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	if !cfg.Enabled || cfg.Candidate != "" || (!cfg.ProposedAt.IsZero() && now.Sub(cfg.ProposedAt) < proposeEvery) {
 		return errNotYet
 	}
+	// Feedback counts from the last change of notes (a win or a reset). An
+	// attempt starts the wait, but never throws away what was said before it.
 	since := now.Add(-lookBack)
-	for _, t := range []time.Time{cfg.ProposedAt, cfg.RevisedAt} {
-		if t.After(since) {
-			since = t
-		}
+	if cfg.RevisedAt.After(since) {
+		since = cfg.RevisedAt
 	}
 	vs, err := p.store.Verdicts(ctx, guildID, since)
 	if err != nil {
@@ -198,7 +199,11 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	if said < proposeAfter {
 		return errNotYet
 	}
-	if voters, err := p.store.Voters(ctx, guildID, since); err != nil || voters < minVoters {
+	voters, err := p.store.Voters(ctx, guildID, since)
+	if err != nil {
+		return err
+	}
+	if voters < minVoters {
 		return errNotYet
 	}
 	// With no budget to learn on, the feedback waits rather than being spent
@@ -206,9 +211,15 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	if spent, limit, ok := p.engine.Budget(ctx, guildID); !ok || spent >= limit*learnReserve {
 		return errNotYet
 	}
+	// The attempt starts the wait, however it ends: a rewrite that fails or
+	// is refused, or recaps that can't be read back, must not be paid for
+	// again on the next click.
+	if err := p.store.SetCandidate(ctx, guildID, "", now); err != nil {
+		return err
+	}
 	var b strings.Builder
 	for i, v := range vs[:min(len(vs), lookRecaps)] {
-		titles := p.titles(v)
+		titles := p.titles(ctx, v)
 		if len(titles) == 0 {
 			continue
 		}
@@ -227,11 +238,6 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	current := cfg.Notes
 	if current == "" {
 		current = "(none yet)"
-	}
-	// The attempt starts the wait, however it ends: a rewrite that fails or
-	// is refused must not be paid for again on the next click.
-	if err := p.store.SetCandidate(ctx, guildID, "", now); err != nil {
-		return err
 	}
 	a, err := p.engine.Ask(ctx, guildID, core.Prompt{
 		System: reviseRules, User: "current notes:\n" + current + "\n\nwhat members said of recent recaps:\n" + b.String(),
@@ -267,8 +273,14 @@ var titleRe = regexp.MustCompile(`(?m)^\*\*(.+)\*\*$`)
 
 // titles reads a posted recap's highlight titles back from Discord, in
 // order. A recap since deleted says nothing.
-func (p *Plugin) titles(v Verdict) []string {
-	m, err := p.history.GetMessage(core.ID(v.ChannelID), core.ID(v.MessageID))
+func (p *Plugin) titles(ctx context.Context, v Verdict) []string {
+	// Paced with every other read (requestGap).
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-p.tick:
+	}
+	m, err := p.history.GetMessage(core.ID(v.ChannelID), core.ID(v.MessageID), rest.WithCtx(ctx))
 	if err != nil || m == nil || len(m.Embeds) == 0 {
 		return nil
 	}
@@ -352,7 +364,7 @@ func (p *Plugin) tournament(ctx context.Context, guildID string, cfg Config, o *
 	now := p.now()
 	defer func() {
 		// Whatever happened, not again today.
-		if err := p.store.Played(context.WithoutCancel(ctx), guildID, now); err != nil {
+		if err := p.store.Played(context.WithoutCancel(ctx), guildID, cfg.Candidate, now); err != nil {
 			p.log.Error("recaps: mark played", "guild", guildID, "err", err)
 		}
 	}()
@@ -427,12 +439,18 @@ func (p *Plugin) due(ctx context.Context, guildID string, cfg Config) bool {
 }
 
 // teach tells aimod's lent triage which of the weak messages sent were
-// worth it: the ones a highlight rests on. Weights only, as there.
+// worth it, by conversation: every message of one a posted highlight rests
+// on was part of what mattered, and every message of one no highlight
+// touched was not. A highlight links three messages at most, so labelling
+// by link would teach nearly every short reply of a real discussion as
+// noise. Weights only, as there.
 func (p *Plugin) teach(ctx context.Context, guildID string, pk packed, r recap) {
-	cited := map[string]bool{}
+	covered := map[int]bool{}
 	for _, h := range r.highlights {
 		for _, m := range h.links {
-			cited[m.id] = true
+			if c, ok := pk.cluster[m.id]; ok {
+				covered[c] = true
+			}
 		}
 	}
 	// In the order sent, so which ones teach doesn't depend on map order.
@@ -445,7 +463,8 @@ func (p *Plugin) teach(ctx context.Context, guildID string, pk packed, r recap) 
 		if n++; n > teachMax {
 			return
 		}
-		p.engine.Teach(ctx, guildID, p.Name(), m.text, cited[m.id])
+		c, ok := pk.cluster[m.id]
+		p.engine.Teach(ctx, guildID, p.Name(), m.text, ok && covered[c])
 	}
 }
 

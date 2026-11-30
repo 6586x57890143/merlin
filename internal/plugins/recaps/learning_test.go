@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +45,11 @@ func (s *memStore) Vote(_ context.Context, _, messageID, userID string, useful *
 		v.useful = useful
 	}
 	if noise != nil {
-		v.noise = noise
+		for _, n := range noise {
+			if !slices.Contains(v.noise, n) {
+				v.noise = append(v.noise, n)
+			}
+		}
 	}
 	s.votes[messageID][userID] = v
 	return nil
@@ -93,8 +98,12 @@ func (s *memStore) Settle(_ context.Context, _, candidate string, adopt bool, at
 	return applied, err
 }
 
-func (s *memStore) Played(_ context.Context, _ string, at time.Time) error {
-	return s.edit(func(c *Config) { c.TournamentAt = at })
+func (s *memStore) Played(_ context.Context, _, candidate string, at time.Time) error {
+	return s.edit(func(c *Config) {
+		if c.Candidate == candidate {
+			c.TournamentAt = at
+		}
+	})
 }
 
 func (s *memStore) ResetNotes(_ context.Context, _ string, at time.Time) error {
@@ -330,9 +339,18 @@ func TestTheTriageIsLentAndTaught(t *testing.T) {
 	if len(got) != 1 || got[0].id != "2" {
 		t.Fatalf("%+v", got)
 	}
-	pk := packed{refs: map[string]message{"m1": weakOne, "m2": strong}}
-	r.p.teach(context.Background(), guild, pk, recap{highlights: []highlight{{links: []message{weakOne}}}})
-	if len(r.engine.taught) != 1 || !r.engine.taught[weakOne.text] {
+	// Labels are by conversation: a short reply in a discussion a highlight
+	// covered was part of it, even uncited; one elsewhere was not.
+	reply := msgAt("3", general, "3", "agreed on that one", 8)
+	reply.words = 4
+	aside := msgAt("4", art, "4", "unrelated small aside", 7)
+	aside.words = 3
+	pk := packed{
+		refs:    map[string]message{"m1": weakOne, "m2": strong, "m3": reply, "m4": aside},
+		cluster: map[string]int{"1": 0, "2": 0, "3": 0, "4": 1},
+	}
+	r.p.teach(context.Background(), guild, pk, recap{highlights: []highlight{{links: []message{strong}}}})
+	if len(r.engine.taught) != 3 || !r.engine.taught[weakOne.text] || !r.engine.taught[reply.text] || r.engine.taught[aside.text] {
 		t.Fatalf("%+v", r.engine.taught)
 	}
 }
