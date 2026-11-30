@@ -179,6 +179,7 @@ const (
 	KeyRecapLimit       Key = "recap.limit"
 	KeyRecapCantRead    Key = "recap.cant_read"
 	KeyRecapThanks      Key = "recap.thanks"
+	KeyRecapNotVotable  Key = "recap.not_votable"
 )
 
 // Register is how much personality a surface gets.
@@ -604,6 +605,7 @@ var specs = map[Key]spec{
 	KeyRecapLimit:       {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you asked for one a little while ago. give it a bit before the next"},
 	KeyRecapCantRead:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "discord isn't sending me message content, so there's nothing i can recap"},
 	KeyRecapThanks:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "noted, thanks. it helps the next one"},
+	KeyRecapNotVotable:  {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i can't take a vote on that one anymore. it's too old, or it isn't a recap"},
 	KeyContestTicker: {
 		register: RegisterPlayful,
 		// No placeholders at all, deliberately: this scrolls past in a

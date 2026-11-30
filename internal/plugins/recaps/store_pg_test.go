@@ -92,20 +92,26 @@ func TestPostgresStore(t *testing.T) {
 	}
 	// Notes: proposed, settled only for the candidate that competed, reset.
 	ok(s.SetCandidate(ctx, g, "- a", day))
-	ok(s.Settle(ctx, g, "- other", true, day))
+	if applied, err := s.Settle(ctx, g, "- other", true, day); err != nil || applied {
+		t.Fatal("a stale settle applied", err)
+	}
 	c, err = s.Config(ctx, g)
 	ok(err)
 	if c.Candidate != "- a" || c.Notes != "" || !c.ProposedAt.Equal(day) {
 		t.Fatalf("a stale settle took: %+v", c)
 	}
-	ok(s.Settle(ctx, g, "- a", true, day))
+	if applied, err := s.Settle(ctx, g, "- a", true, day); err != nil || !applied {
+		t.Fatal("settle did not apply", err)
+	}
 	c, err = s.Config(ctx, g)
 	ok(err)
 	if c.Notes != "- a" || c.Candidate != "" || !c.RevisedAt.Equal(day) || !c.TournamentAt.Equal(day) {
 		t.Fatalf("settled %+v", c)
 	}
 	ok(s.SetCandidate(ctx, g, "- b", day))
-	ok(s.Settle(ctx, g, "- b", false, day.Add(time.Hour)))
+	if _, err := s.Settle(ctx, g, "- b", false, day.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	ok(s.Played(ctx, g, day.Add(2*time.Hour)))
 	c, err = s.Config(ctx, g)
 	ok(err)

@@ -38,6 +38,9 @@ const (
 	// together, before the notes are rewritten, and proposeEvery the least
 	// time between rewrites.
 	proposeAfter = 5
+	// minVoters is how many members, across those recaps, must have said
+	// something.
+	minVoters    = 3
 	proposeEvery = 24 * time.Hour
 	// playEvery is the least time between tournaments: one costs two calls
 	// more than a recap.
@@ -49,7 +52,7 @@ const (
 	// learnReserve keeps learning to the first half of aimod's day: it is
 	// worth less than a recap, which is worth less than moderation.
 	learnReserve = 0.5
-	notesMax     = 600
+	notesMax     = 900
 	noteMax      = 140
 	notesLines   = 6
 	learnTokens  = 4000
@@ -102,8 +105,12 @@ func (p *Plugin) handleVote(ctx context.Context, ix *core.Ix, customID string) {
 	}
 	msgID := c.Message.ID.String()
 	run, ok, err := p.store.Posted(ctx, ix.GuildID, msgID)
-	if err != nil || !ok {
-		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapFailed, nil))
+	if err != nil {
+		ix.RespondErr("could not look that recap up", err)
+		return
+	}
+	if !ok {
+		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapNotVotable, nil))
 		return
 	}
 	var useful *bool
@@ -179,14 +186,17 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	if err != nil {
 		return err
 	}
-	said := 0
+	said, voters := 0, 0
 	for _, v := range vs {
 		said += v.Useful + v.NotUseful
+		voters += v.Voters
 		for _, n := range v.Noise {
 			said += n
 		}
 	}
-	if said < proposeAfter {
+	// Enough said, and by more than one member: one person's marks are one
+	// person's taste.
+	if said < proposeAfter || voters < minVoters {
 		return errNotYet
 	}
 	var b strings.Builder
@@ -211,6 +221,11 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	if current == "" {
 		current = "(none yet)"
 	}
+	// The attempt starts the wait, however it ends: a rewrite that fails or
+	// is refused must not be paid for again on the next click.
+	if err := p.store.SetCandidate(ctx, guildID, "", now); err != nil {
+		return err
+	}
 	a, err := p.engine.Ask(ctx, guildID, core.Prompt{
 		System: reviseRules, User: "current notes:\n" + current + "\n\nwhat members said of recent recaps:\n" + b.String(),
 		SchemaName: "notes", Schema: notesSchema, MaxTokens: learnTokens, Timeout: callTimeout, Reserve: learnReserve, Brief: true,
@@ -230,8 +245,7 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 		return err
 	}
 	if notes == cfg.Notes {
-		// Nothing to try; wait the full stretch before asking again.
-		return p.store.SetCandidate(ctx, guildID, "", now)
+		return nil // nothing new to try
 	}
 	if err := p.store.SetCandidate(ctx, guildID, notes, now); err != nil {
 		return err
@@ -273,26 +287,30 @@ var badNote = regexp.MustCompile(`\d{5,}|<|@|https?:|www\.|\{|\}`)
 
 // validNotes is notes as they are kept, or why they can't be.
 func validNotes(lines []string) (string, error) {
+	// A line that carries what notes may not, or is too long, is dropped;
+	// lines stop at notesLines and notesMax. None left is an error, which
+	// never quotes a note: log IDs, not content.
 	var kept []string
+	size := 0
 	for _, l := range lines {
 		l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(punctuation.Replace(l)), "-*• "))
-		if l == "" {
+		if l == "" || badNote.MatchString(l) || len([]rune(l)) > noteMax {
 			continue
 		}
-		if badNote.MatchString(l) || len([]rune(l)) > noteMax {
-			return "", fmt.Errorf("recaps: a note carries what notes may not: %q", clipRunes(l, 60))
+		if len(kept) == notesLines || size+len(l)+3 > notesMax {
+			break
 		}
 		kept = append(kept, "- "+l)
+		size += len(l) + 3
 	}
-	if len(kept) > notesLines {
-		kept = kept[:notesLines]
+	if len(kept) == 0 {
+		return "", errNoNotes
 	}
-	notes := strings.Join(kept, "\n")
-	if len(notes) > notesMax {
-		return "", errors.New("recaps: notes too long")
-	}
-	return notes, nil
+	return strings.Join(kept, "\n"), nil
 }
+
+// errNoNotes is a rewrite with no line that could be kept.
+var errNoNotes = errors.New("recaps: no note in the rewrite could be kept")
 
 // bookLearning books a learning call's cost.
 func (p *Plugin) bookLearning(ctx context.Context, guildID string, cost float64) {
@@ -337,7 +355,12 @@ func (p *Plugin) tournament(ctx context.Context, guildID string, cfg Config, o *
 	if err != nil {
 		return champ
 	}
-	if _, err := parse(rival.Text, pk, o.plan.tier.highlights); err != nil {
+	// A rival that couldn't be posted can't win: it would cost the recap.
+	rr, err := parse(rival.Text, pk, o.plan.tier.highlights)
+	if err != nil {
+		return champ
+	}
+	if rr, err = p.publishable(ctx, guildID, rr); err != nil || len(rr.highlights) == 0 {
 		return champ
 	}
 	// Which is a is a coin's toss: a judge leans to what it reads first.
@@ -358,8 +381,12 @@ func (p *Plugin) tournament(ctx context.Context, guildID string, cfg Config, o *
 		return champ
 	}
 	won := (v.Better == "a" && rivalFirst) || (v.Better == "b" && !rivalFirst)
-	if err := p.store.Settle(context.WithoutCancel(ctx), guildID, cfg.Candidate, won, now); err != nil {
-		p.log.Error("recaps: settle", "guild", guildID, "err", err)
+	applied, err := p.store.Settle(context.WithoutCancel(ctx), guildID, cfg.Candidate, won, now)
+	if err != nil || !applied {
+		// Reset or replaced meanwhile: nothing was decided, nothing to log.
+		if err != nil {
+			p.log.Error("recaps: settle", "guild", guildID, "err", err)
+		}
 		return champ
 	}
 	why := clipRunes(strings.TrimSpace(punctuation.Replace(v.Why)), 200)
@@ -374,6 +401,10 @@ func (p *Plugin) tournament(ctx context.Context, guildID string, cfg Config, o *
 // due is whether a candidate waits and a tournament may run now.
 func (p *Plugin) due(ctx context.Context, guildID string, cfg Config) bool {
 	if cfg.Candidate == "" || (!cfg.TournamentAt.IsZero() && p.now().Sub(cfg.TournamentAt) < playEvery) {
+		return false
+	}
+	// Two more calls must fit in what is left of the recap's time.
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < 2*callTimeout+30*time.Second {
 		return false
 	}
 	spent, limit, ok := p.engine.Budget(ctx, guildID)

@@ -59,7 +59,7 @@ func (s *memStore) Verdicts(context.Context, string, time.Time) ([]Verdict, erro
 		if !ok {
 			continue
 		}
-		v := Verdict{ChannelID: r.ChannelID, MessageID: r.MessageID, Noise: map[int]int{}}
+		v := Verdict{ChannelID: r.ChannelID, MessageID: r.MessageID, Noise: map[int]int{}, Voters: len(vs)}
 		for _, x := range vs {
 			if x.useful != nil && *x.useful {
 				v.Useful++
@@ -79,16 +79,18 @@ func (s *memStore) SetCandidate(_ context.Context, _, notes string, at time.Time
 	return s.edit(func(c *Config) { c.Candidate, c.ProposedAt = notes, at })
 }
 
-func (s *memStore) Settle(_ context.Context, _, candidate string, adopt bool, at time.Time) error {
-	return s.edit(func(c *Config) {
+func (s *memStore) Settle(_ context.Context, _, candidate string, adopt bool, at time.Time) (bool, error) {
+	applied := false
+	err := s.edit(func(c *Config) {
 		if c.Candidate != candidate {
 			return
 		}
 		if adopt {
 			c.Notes, c.RevisedAt = c.Candidate, at
 		}
-		c.Candidate, c.TournamentAt = "", at
+		c.Candidate, c.TournamentAt, applied = "", at, true
 	})
+	return applied, err
 }
 
 func (s *memStore) Played(_ context.Context, _ string, at time.Time) error {
@@ -96,7 +98,9 @@ func (s *memStore) Played(_ context.Context, _ string, at time.Time) error {
 }
 
 func (s *memStore) ResetNotes(context.Context, string) error {
-	return s.edit(func(c *Config) { c.Notes, c.Candidate = "", "" })
+	return s.edit(func(c *Config) {
+		c.Notes, c.Candidate, c.RevisedAt, c.ProposedAt, c.TournamentAt = "", "", time.Time{}, time.Time{}, time.Time{}
+	})
 }
 
 func (e *fakeEngine) Unlike(_ context.Context, _, _, text string) bool {
@@ -137,6 +141,10 @@ func (r *rig) click(t *testing.T, user, customID, messageID string, values ...st
 	r.p.handleVote(context.Background(), ix, customID)
 	r.p.wg.Wait()
 	return w
+}
+
+func postedRecap() map[snowflake.ID]string {
+	return map[snowflake.ID]string{500: "a day\n\n**the patch argument**\nbody\n\n**greetings**\nhello"}
 }
 
 func notesJSON(lines ...string) string {
@@ -202,7 +210,7 @@ func TestNotesAreChecked(t *testing.T) {
 			t.Errorf("%q kept", bad)
 		}
 	}
-	got, err := validNotes([]string{"- one", "  ", "* two", "3", "4", "5", "6", "7"})
+	got, err := validNotes([]string{"- one", "  ", "skip what <@1> posts", "* two", "3", "4", "5", "6", "7"})
 	if err != nil || strings.Count(got, "\n") != notesLines-1 || !strings.HasPrefix(got, "- one\n- two") {
 		t.Fatalf("%q %v", got, err)
 	}

@@ -138,3 +138,13 @@ recap.thanks:
   - "thanks for saying. i'm listening"
   - "appreciated. i'll write the next one with that in mind"
   - "got it, thanks"
+
+recap.not_votable:
+  - "i can't take a vote on that one anymore. it's too old, or it isn't a recap"
+  - "that recap has aged out of my records, so the vote can't count"
+  - "no vote on that one, sorry: i no longer keep it"
+  - "that one's past voting. try the latest recap"
+  - "i don't have that recap on record anymore"
+  - "too old to vote on. the newer ones still take feedback"
+  - "votes on that one don't count anymore"
+  - "that's not a recap i can take feedback on"

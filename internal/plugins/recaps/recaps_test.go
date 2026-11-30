@@ -114,7 +114,7 @@ func (s *memStore) SpentSince(_ context.Context, _ string, since time.Time) (Spe
 	for _, r := range s.runs {
 		if !r.CreatedAt.Before(since) {
 			sp.Cost += r.Cost
-			if r.Cost > 0 {
+			if r.Cost > 0 && r.Tier != "learning" {
 				sp.Calls++
 			}
 			if r.MessageID != "" {
