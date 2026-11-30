@@ -108,3 +108,23 @@ recap.opted_in:
   - "back on the record for recaps"
   - "done, your messages are part of recaps again"
   - "okay, recaps can include you again"
+
+recap.limit:
+  - "you asked for one a little while ago. give it a bit before the next"
+  - "that's enough recaps for you for now. try again later"
+  - "one recap at a time each, and yours was recent. ask again later"
+  - "i've written plenty of recaps here today. try again tomorrow, or read the last one"
+  - "easy, you just had one. ask again in a while"
+  - "recaps cost something, so there's a limit. try again later"
+  - "too soon for another one. come back in a bit"
+  - "that's the limit for now. the last recap is still worth a read"
+
+recap.cant_read:
+  - "discord isn't sending me message content, so there's nothing i can recap"
+  - "i can't read messages here: message content is switched off for me"
+  - "no recap: i'm not allowed to read message content"
+  - "i'd need message content to recap anything, and i don't have it"
+  - "message content is off for me, so i can't read the day"
+  - "without message content i can't see what anyone said, so no recap"
+  - "i can't read what was said, message content is turned off"
+  - "nothing to recap from here: i can't read message content"

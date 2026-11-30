@@ -154,15 +154,13 @@ func parse(text string, pk packed, limit int) (recap, error) {
 // ping, see core.noPings), anyone unknown as "someone", no stray aliases,
 // no mentions, emoji or links of its own (a planted message can ask for
 // them; jump links are code's), and merlin's punctuation. It is clipped
-// before mentions are put in, so none is ever cut in half.
+// last, and a mention the clip cut through is dropped whole: clipping an
+// alias first could leave "{u1" of "{u12}" to be read as somebody else.
 func tidy(s string, pk packed, n int) string {
 	s = mdLink.ReplaceAllString(s, "$1")
 	s = strings.Map(noEmoji, linkRe.ReplaceAllString(tokenRe.ReplaceAllString(s, ""), ""))
 	s = refsRe.ReplaceAllString(s, "")
 	s = strings.TrimSpace(spaceRe.ReplaceAllString(punctuation.Replace(s), " "))
-	if r := []rune(s); len(r) > n {
-		s = string(r[:n-3]) + "..."
-	}
 	s = personRe.ReplaceAllStringFunc(s, func(t string) string {
 		if id, ok := pk.users[t[1:len(t)-1]]; ok {
 			return core.MentionUser(id)
@@ -179,11 +177,17 @@ func tidy(s string, pk packed, n int) string {
 		}
 		return t
 	})
-	// What is left of an alias the clip cut through.
 	s = strings.NewReplacer("{", "", "}", "").Replace(s)
 	s = strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))
-	return strings.ReplaceAll(strings.ReplaceAll(s, " ,", ","), " .", ".")
+	s = strings.ReplaceAll(strings.ReplaceAll(s, " ,", ","), " .", ".")
+	if r := []rune(s); len(r) > n {
+		s = strings.TrimSpace(cutMention.ReplaceAllString(string(r[:n-3]), "")) + "..."
+	}
+	return s
 }
+
+// cutMention is a mention the clip cut through, at the end of the text.
+var cutMention = regexp.MustCompile(`<@?\d*$`)
 
 // publishable runs every line of r through aimod's own check on what may be
 // posted in this guild (its word list, slurs, tokens and phishing). A line

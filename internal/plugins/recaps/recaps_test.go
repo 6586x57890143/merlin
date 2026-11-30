@@ -163,6 +163,7 @@ type fakeHistory struct {
 	messages map[snowflake.ID][]discord.Message // newest first
 	asked    []snowflake.ID
 	rolesErr error
+	pageErr  error
 }
 
 func (h *fakeHistory) GetGuildChannels(snowflake.ID, ...rest.RequestOpt) ([]discord.GuildChannel, error) {
@@ -195,6 +196,9 @@ func (h *fakeHistory) GetMessages(channelID, _, before, _ snowflake.ID, limit in
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.asked = append(h.asked, channelID)
+	if h.pageErr != nil {
+		return nil, h.pageErr
+	}
 	var out []discord.Message
 	for _, m := range h.messages[channelID] {
 		if before == 0 || m.ID < before {
@@ -278,6 +282,7 @@ type rig struct {
 	engine  *fakeEngine
 	history *fakeHistory
 	audit   *audits
+	bus     *core.EventBus
 }
 
 type gate struct{}
@@ -316,7 +321,8 @@ func newRig(t *testing.T) *rig {
 	r.p.now = func() time.Time { return now }
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	router := core.NewCommandRouter(core.NewPermissions(nil, noAuth{}, op), nil, log)
-	if err := r.p.Init(core.Deps{Audit: r.audit, Logger: log, Commands: router}); err != nil {
+	r.bus = core.NewEventBus(log)
+	if err := r.p.Init(core.Deps{Audit: r.audit, Logger: log, Commands: router, Bus: r.bus}); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -509,6 +515,7 @@ func TestOffAndUnreadable(t *testing.T) {
 // Two asks at once pay once.
 func TestOneRecapAtATime(t *testing.T) {
 	r := newRig(t)
+	publicGuild(r)
 	if !r.p.claim(guild) || r.p.claim(guild) {
 		t.Fatal("a second claim was allowed")
 	}

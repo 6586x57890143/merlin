@@ -61,6 +61,7 @@ type Plugin struct {
 
 	audit    core.AuditWriter
 	commands *core.CommandRouter
+	bus      *core.EventBus
 	log      *slog.Logger
 	now      func() time.Time
 	// tick paces page requests across every recap at once (requestGap).
@@ -75,6 +76,8 @@ type Plugin struct {
 	// writing is the guilds with a recap under way: one at a time, so two
 	// asks never pay for the same window twice.
 	writing map[string]bool
+	// askers is when each member last started a recap, by guild:user.
+	askers map[string]time.Time
 }
 
 // New makes the plugin. scanning is whether Discord sends message content;
@@ -83,14 +86,14 @@ func New(store Store, engine Engine, gate Gate, memberRole func(guildID string) 
 	return &Plugin{
 		store: store, engine: engine, gate: gate, memberRole: memberRole, speaker: speaker, scanning: scanning,
 		now:     func() time.Time { return time.Now().UTC() },
-		writing: map[string]bool{},
+		writing: map[string]bool{}, askers: map[string]time.Time{},
 	}
 }
 
 func (p *Plugin) Name() string { return "recaps" }
 
 func (p *Plugin) Init(deps core.Deps) error {
-	p.audit, p.log, p.commands = deps.Audit, deps.Logger, deps.Commands
+	p.audit, p.log, p.commands, p.bus = deps.Audit, deps.Logger, deps.Commands, deps.Bus
 	if p.history == nil && deps.Rest != nil {
 		p.history = deps.Rest
 	}

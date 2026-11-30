@@ -157,13 +157,25 @@ func (a access) within(dest, src discord.GuildChannel) bool {
 				}
 			}
 		}
+		// A member named by an overwrite, alone and with each role: an allow
+		// on them and a deny on one of their roles is the same leak.
 		for _, u := range users {
-			w := with()
-			w.user = u
-			if !try(w) {
-				return false
+			for _, extra := range append([][]snowflake.ID{nil}, singles(roles)...) {
+				w := with(extra...)
+				w.user = u
+				if !try(w) {
+					return false
+				}
 			}
 		}
 	}
 	return true
+}
+
+func singles(ids []snowflake.ID) [][]snowflake.ID {
+	out := make([][]snowflake.ID, len(ids))
+	for i, id := range ids {
+		out[i] = []snowflake.ID{id}
+	}
+	return out
 }

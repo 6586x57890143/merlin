@@ -2,6 +2,7 @@ package recaps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -20,6 +21,11 @@ const (
 	formFocus = "recaps:form:focus"
 	// focusMax is the admins' steer, short because it rides on every call.
 	focusMax = 300
+	// precheckFor is how long telling whether a recap can land here may take
+	// before the router's two seconds run out.
+	precheckFor = 1200 * time.Millisecond
+	// maxDaily is the most paid recaps a guild gets a day.
+	maxDaily = 24
 )
 
 var (
@@ -75,7 +81,7 @@ func (p *Plugin) handleShow(ctx context.Context, ix *core.Ix) {
 		return
 	}
 	if !p.scanning {
-		ix.RespondWarn("recaps can't read", "discord isn't sending me message content, so there's nothing to recap.")
+		ix.RespondWarn("recaps can't read", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapCantRead, nil))
 		return
 	}
 	if last, ok, err := p.store.Latest(ctx, ix.GuildID, ix.ChannelID); err != nil {
@@ -86,10 +92,25 @@ func (p *Plugin) handleShow(ctx context.Context, ix *core.Ix) {
 			fmt.Sprintf("\n\n[the last recap](%s), <t:%d:R>", core.MessageLink(ix.GuildID, last.ChannelID, last.MessageID), last.CreatedAt.Unix()))
 		return
 	}
+	// Refused privately where no recap could land, if that can be told in
+	// time to still answer in public; read() checks again either way.
+	quick, cancel := context.WithTimeout(ctx, precheckFor)
+	_, err = p.where(quick, ix.GuildID, ix.ChannelID)
+	cancel()
+	if errors.Is(err, errNotHere) {
+		ix.RespondWarn("no recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapNotHere, nil))
+		return
+	}
+	fresh := time.Duration(cfg.FreshMinutes) * time.Minute
+	if p.limited(ctx, ix, fresh) {
+		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapLimit, nil))
+		return
+	}
 	if !p.claim(ix.GuildID) {
 		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapWriting, nil))
 		return
 	}
+	p.asked(ix.GuildID, ix.UserID)
 	if err := ix.DeferPublic(); err != nil {
 		p.release(ix.GuildID)
 		p.log.Error("recaps: defer", "err", err)
@@ -253,6 +274,10 @@ func (p *Plugin) setEnabled(ctx context.Context, ix *core.Ix, on bool) string {
 		return fmt.Sprintf("✗ Not saved: %v", err)
 	}
 	p.record(ctx, ix.GuildID, ix.UserID, "recaps.enabled_set", onOff(!on), onOff(on))
+	// What merlin asks servers for follows this (Perms).
+	if p.bus != nil {
+		p.bus.Publish(ctx, core.Event{Type: core.EventConfigChanged, GuildID: ix.GuildID})
+	}
 	if !on {
 		return "✓ Recaps off. Ones already posted stay."
 	}
@@ -333,4 +358,33 @@ func exemptPicker(ids []string, disabled bool) discord.ChannelSelectMenuComponen
 	s.ChannelTypes = []discord.ChannelType{discord.ChannelTypeGuildText, discord.ChannelTypeGuildNews,
 		discord.ChannelTypeGuildForum, discord.ChannelTypeGuildMedia, discord.ChannelTypeGuildCategory}
 	return s
+}
+
+// limited is whether a new recap would cost more than a public command
+// should let one member spend: one each per fresh window, and maxDaily a
+// guild a day. Fresh copies are per channel, so without this anyone could
+// buy the same day again in every channel in turn.
+func (p *Plugin) limited(ctx context.Context, ix *core.Ix, fresh time.Duration) bool {
+	p.mu.Lock()
+	last, ok := p.askers[ix.GuildID+":"+ix.UserID]
+	p.mu.Unlock()
+	if ok && p.now().Sub(last) < fresh {
+		return true
+	}
+	sp, err := p.store.SpentSince(ctx, ix.GuildID, p.now().Truncate(24*time.Hour))
+	// Unreadable spend fails closed, as aimod's budget does.
+	return err != nil || sp.Calls >= maxDaily
+}
+
+// asked notes that userID has started a recap.
+func (p *Plugin) asked(guildID, userID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	for k, at := range p.askers {
+		if now.Sub(at) > 24*time.Hour {
+			delete(p.askers, k)
+		}
+	}
+	p.askers[guildID+":"+userID] = now
 }

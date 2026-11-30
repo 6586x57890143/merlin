@@ -176,6 +176,8 @@ const (
 	KeyRecapFailed      Key = "recap.failed"
 	KeyRecapOptedOut    Key = "recap.opted_out"
 	KeyRecapOptedIn     Key = "recap.opted_in"
+	KeyRecapLimit       Key = "recap.limit"
+	KeyRecapCantRead    Key = "recap.cant_read"
 )
 
 // Register is how much personality a surface gets.
@@ -598,6 +600,8 @@ var specs = map[Key]spec{
 	KeyRecapFailed:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i couldn't write one just now. try again in a while"},
 	KeyRecapOptedOut:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "done. i'll leave your messages out of recaps from now on"},
 	KeyRecapOptedIn:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're back in. your messages can go into recaps again"},
+	KeyRecapLimit:       {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you asked for one a little while ago. give it a bit before the next"},
+	KeyRecapCantRead:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "discord isn't sending me message content, so there's nothing i can recap"},
 	KeyContestTicker: {
 		register: RegisterPlayful,
 		// No placeholders at all, deliberately: this scrolls past in a

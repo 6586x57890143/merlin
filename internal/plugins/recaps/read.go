@@ -38,6 +38,8 @@ const (
 	// archivedPage is how many recently archived threads a channel is
 	// asked for: a thread that went quiet an hour ago may hold the day.
 	archivedPage = 25
+	// archivedBudget is how long finding archived threads may take.
+	archivedBudget = 10 * time.Second
 	// readBudget is how long reading may take before the recap is written
 	// from what has arrived.
 	readBudget  = 60 * time.Second
@@ -81,48 +83,71 @@ var (
 	errNotHere = errors.New("recaps: not a channel every member can read")
 )
 
+// guildView is a guild's channels and roles, and where a recap would land.
+type guildView struct {
+	access  access
+	chans   []discord.GuildChannel
+	threads []discord.GuildThread
+	target  discord.GuildChannel
+	partial bool
+}
+
+// where reads a guild's channels and roles and finds dest in them: errNoAccess
+// if they can't be read, errNotHere if dest is not a channel ordinary members
+// read. partial is a thread list that could not be read.
+func (p *Plugin) where(ctx context.Context, guildID, dest string) (guildView, error) {
+	in := rest.WithCtx(ctx)
+	var g guildView
+	gid, err := snowflake.Parse(guildID)
+	if err != nil {
+		return g, err
+	}
+	if g.chans, err = p.history.GetGuildChannels(gid, in); err != nil {
+		return g, fmt.Errorf("%w: %v", errNoAccess, err)
+	}
+	roles, err := p.history.GetRoles(gid, in)
+	if err != nil {
+		return g, fmt.Errorf("%w: %v", errNoAccess, err)
+	}
+	g.access = newAccess(gid, core.ID(p.memberRole(guildID)), roles)
+	active, aerr := p.history.GetActiveGuildThreads(gid, in)
+	g.partial = aerr != nil
+	if active != nil {
+		g.threads = active.Threads
+	}
+	// Where the recap lands decides who reads it. A thread is seen by whoever
+	// sees its parent, or fewer.
+	parent := core.ID(dest)
+	if !slices.ContainsFunc(g.chans, func(ch discord.GuildChannel) bool { return ch.ID() == parent }) {
+		// A thread, archived or not: asked for itself.
+		parent = 0
+		if ch, err := p.history.GetChannel(core.ID(dest), in); err == nil {
+			if th, ok := ch.(discord.GuildThread); ok && th.ParentID() != nil {
+				parent = *th.ParentID()
+			}
+		}
+	}
+	for _, ch := range g.chans {
+		if ch.ID() == parent {
+			g.target = ch
+		}
+	}
+	if g.target == nil || !g.access.ordinary(g.target) {
+		return g, errNotHere
+	}
+	return g, nil
+}
+
 // channels is what a recap posted in dest may read: channels and threads an
 // ordinary member can read, that everyone who can see dest can read too,
 // that are not left out, and that have had a message since from. partial is
 // a thread list that could not be read.
 func (p *Plugin) channels(ctx context.Context, guildID, dest string, cfg Config, from time.Time) ([]discord.GuildChannel, map[string]string, bool, error) {
-	gid, err := snowflake.Parse(guildID)
+	g, err := p.where(ctx, guildID, dest)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, g.partial, err
 	}
-	chans, err := p.history.GetGuildChannels(gid)
-	if err != nil {
-		return nil, nil, false, fmt.Errorf("%w: %v", errNoAccess, err)
-	}
-	roles, err := p.history.GetRoles(gid)
-	if err != nil {
-		return nil, nil, false, fmt.Errorf("%w: %v", errNoAccess, err)
-	}
-	a := newAccess(gid, core.ID(p.memberRole(guildID)), roles)
-	byID := make(map[snowflake.ID]discord.GuildChannel, len(chans))
-	for _, ch := range chans {
-		byID[ch.ID()] = ch
-	}
-	active, aerr := p.history.GetActiveGuildThreads(gid)
-	partial := aerr != nil
-	var threads []discord.GuildThread
-	if active != nil {
-		threads = active.Threads
-	}
-	// Where the recap lands decides who reads it. A thread is seen by whoever
-	// sees its parent, or fewer.
-	target := byID[core.ID(dest)]
-	if target == nil {
-		// A thread, archived or not in the list: asked for itself.
-		if ch, err := p.history.GetChannel(core.ID(dest)); err == nil {
-			if th, ok := ch.(discord.GuildThread); ok && th.ParentID() != nil {
-				target = byID[*th.ParentID()]
-			}
-		}
-	}
-	if target == nil || !a.ordinary(target) {
-		return nil, nil, partial, errNotHere
-	}
+	a, chans, threads, target, partial := g.access, g.chans, g.threads, g.target, g.partial
 	left := func(ch discord.GuildChannel) bool {
 		id := ch.ID().String()
 		if slices.Contains(cfg.ExemptChannelIDs, id) {
@@ -151,15 +176,25 @@ func (p *Plugin) channels(ctx context.Context, guildID, dest string, cfg Config,
 			readable[ch.ID()] = true
 		}
 	}
-	// Threads archived since the window opened, of every channel that can
-	// have them.
+	// Threads archived since the window opened, of channels active in it: a
+	// new thread or forum post is a message in its parent. On their own
+	// budget, so a server of many channels still leaves time to read.
+	actx, cancel := context.WithTimeout(ctx, archivedBudget)
+	defer cancel()
 	for _, ch := range chans {
-		if !readable[ch.ID()] {
+		_, isForum := ch.(discord.GuildForumChannel)
+		_, isMedia := ch.(discord.GuildMediaChannel)
+		// disgo keeps no last post for a forum, so every forum is asked.
+		if !readable[ch.ID()] || (!isForum && !isMedia && !since(ch, from)) {
 			continue
 		}
+		if actx.Err() != nil {
+			partial = true
+			break
+		}
 		select {
-		case <-ctx.Done():
-			return out, names, true, nil
+		case <-actx.Done():
+			continue
 		case <-p.tick:
 		}
 		got, err := p.history.GetPublicArchivedThreads(ch.ID(), time.Time{}, archivedPage)

@@ -148,7 +148,7 @@ type packed struct {
 // pack writes p's conversations into the tier's room, heaviest first, each
 // given room by its weight. Inside one, the messages that matter most are
 // kept, in the order they were said.
-func pack(p plan, names map[string]string) packed {
+func pack(p plan, names map[string]string, optedOut []string) packed {
 	out := packed{users: map[string]string{}, refs: map[string]message{}}
 	alias := map[string]string{} // user ID -> alias
 	user := func(id, name string) string {
@@ -188,7 +188,7 @@ func pack(p plan, names map[string]string) packed {
 			a := fmt.Sprintf("m%d", len(out.refs)+1)
 			out.refs[a], ref[l.first.id] = l.first, a
 			s := a + " " + user(l.first.authorID, l.first.author) + ": " + unmention(l.text, names, func(id string) string {
-				if name, ok := mentioned[id]; ok {
+				if name, ok := mentioned[id]; ok && !slices.Contains(optedOut, id) {
 					return user(id, name)
 				}
 				return "someone"

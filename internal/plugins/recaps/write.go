@@ -13,6 +13,9 @@ import (
 	"github.com/6586x57890143/merlin/internal/voice"
 )
 
+// errUnread is a window too little of which could be read to call it quiet.
+var errUnread = errors.New("recaps: too little could be read")
+
 // writeTimeout bounds one recap, reading and the call together. The
 // interaction's token lasts fifteen minutes.
 const writeTimeout = 4 * time.Minute
@@ -41,9 +44,13 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config) 
 	kept := sift(rd.messages, cfg.OptOutUserIDs)
 	o := outcome{plan: choose(kept, now), read: rd.read, partial: rd.partial}
 	if o.plan.tier == quiet {
+		// "Nothing happened" is said only of a window read to the end.
+		if rd.partial {
+			return o, errUnread
+		}
 		return o, nil
 	}
-	pk := pack(o.plan, rd.names)
+	pk := pack(o.plan, rd.names, cfg.OptOutUserIDs)
 	o.sent = pk.sent
 	a, err := p.engine.Ask(ctx, guildID, prompt(o.plan, pk, cfg.Focus, ""))
 	o.cost = a.Cost
@@ -114,7 +121,7 @@ func (p *Plugin) failed(ix *core.Ix, o outcome, err error) {
 	case errors.Is(err, errNotHere):
 		log.Info("recaps: not here", "channel", ix.ChannelID)
 		key = voice.KeyRecapNotHere
-	case errors.Is(err, errNoAccess):
+	case errors.Is(err, errNoAccess), errors.Is(err, errUnread):
 		log.Info("recaps: unreadable guild", "err", err)
 	default:
 		log.Error("recaps: not written", "err", err)

@@ -16,8 +16,10 @@ import (
 
 var (
 	linkRe = regexp.MustCompile(`https?://\S+`)
-	// commandRe is a message to a bot: !play, .rank, ?help, $balance.
-	commandRe = regexp.MustCompile(`^[!.?$>;%][a-zA-Z]`)
+	// commandRe is a message to a bot: anything after !, $, ; or %, and one
+	// word after . or ? (".rank", "?help"; ".net is great" is talk). Not
+	// ">", which is greentext.
+	commandRe = regexp.MustCompile(`^([!$;%][a-zA-Z]|[.?][a-zA-Z]\w*$)`)
 	// tokenRe is a custom emoji, mention or channel link, which carry no
 	// words of their own.
 	tokenRe = regexp.MustCompile(`<a?:\w+:\d+>|<[@#][!&]?\d+>`)
@@ -98,7 +100,8 @@ func sift(all []message, optedOut []string) []message {
 			continue
 		}
 		text := strings.TrimSpace(m.text)
-		if commandRe.MatchString(text) {
+		// A bot command, unless the room made something of it.
+		if commandRe.MatchString(text) && m.reactions < 2 && m.replies == 0 {
 			continue
 		}
 		ws := words(text)
