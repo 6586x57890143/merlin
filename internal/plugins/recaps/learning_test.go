@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,11 +118,14 @@ func (s *memStore) ResetNotes(_ context.Context, _ string, at time.Time) error {
 	})
 }
 
-func (s *memStore) Voters(_ context.Context, _ string, since time.Time) (int, error) {
+func (s *memStore) Voters(_ context.Context, _ string, since time.Time, messageIDs []string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	users := map[string]bool{}
-	for _, vs := range s.votes {
+	for id, vs := range s.votes {
+		if messageIDs != nil && !slices.Contains(messageIDs, id) {
+			continue
+		}
 		for u, x := range vs {
 			if !x.at.Before(since) {
 				users[u] = true

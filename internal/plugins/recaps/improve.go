@@ -110,7 +110,9 @@ func (p *Plugin) handleVote(ctx context.Context, ix *core.Ix, customID string) {
 		ix.RespondErr("could not look that recap up", err)
 		return
 	}
-	if !ok {
+	// Switched off, recaps take no feedback either: nothing said meanwhile
+	// should rewrite the notes when they come back.
+	if cfg, cerr := p.store.Config(ctx, ix.GuildID); !ok || cerr != nil || !cfg.Enabled {
 		ix.RespondInfo("recap", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapNotVotable, nil))
 		return
 	}
@@ -210,7 +212,7 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	if said < proposeAfter {
 		return errNotYet
 	}
-	voters, err := p.store.Voters(ctx, guildID, since)
+	voters, err := p.store.Voters(ctx, guildID, since, nil)
 	if err != nil {
 		return err
 	}
@@ -230,21 +232,32 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 		return err
 	}
 	var b strings.Builder
+	shown, heard := 0, []string{}
 	for i, v := range vs[:min(len(vs), lookRecaps)] {
 		titles := p.titles(ctx, v)
 		if len(titles) == 0 {
 			continue
 		}
+		heard = append(heard, v.MessageID)
+		shown += v.Useful + v.NotUseful
 		fmt.Fprintf(&b, "\nrecap %d: %d found it useful, %d did not\n", i+1, v.Useful, v.NotUseful)
 		for j, t := range titles {
 			mark := ""
 			if n := v.Noise[j]; n > 0 {
 				mark = fmt.Sprintf(" [marked noise by %d]", n)
+				shown += n
 			}
 			fmt.Fprintf(&b, "- %s%s\n", t, mark)
 		}
 	}
-	if b.Len() == 0 {
+	// The thresholds hold for what the reviser is actually shown, not for
+	// marks on recaps too old or since deleted.
+	if shown < proposeAfter {
+		return errNotYet
+	}
+	if n, err := p.store.Voters(ctx, guildID, since, heard); err != nil {
+		return err
+	} else if n < minVoters {
 		return errNotYet
 	}
 	current := cfg.Notes
@@ -399,15 +412,19 @@ func (p *Plugin) tournament(ctx context.Context, guildID string, cfg Config, o *
 	// cost the recap. The rival is posted, and the notes are untouched.
 	// A champion that said quiet of its own accord is an answer, not a
 	// failure, and is judged like any other.
-	if cr, err := parse(champ, pk, o.plan.tier.highlights); err != nil {
-		return rival.Text
-	} else if cr, err = p.publishable(ctx, guildID, cr); err != nil || (cr.offered > 0 && len(cr.highlights) == 0) {
+	cr, err := parse(champ, pk, o.plan.tier.highlights)
+	if err != nil {
 		return rival.Text
 	}
+	if cr, err = p.publishable(ctx, guildID, cr); err != nil || (cr.offered > 0 && len(cr.highlights) == 0) {
+		return rival.Text
+	}
+	// The judge reads each as it would be posted, not the raw answers: what
+	// parse or the check drops never reaches a reader, so it can't win.
 	// Which is a is a coin's toss: a judge leans to what it reads first.
-	first, second, rivalFirst := champ, rival.Text, p.coin()
+	first, second, rivalFirst := judged(cr, pk), judged(rr, pk), p.coin()
 	if rivalFirst {
-		first, second = rival.Text, champ
+		first, second = second, first
 	}
 	j, err := p.engine.Ask(ctx, guildID, core.Prompt{
 		System: judgeRules, User: "the conversations:\n" + pk.text + "\n\nrecap a:\n" + first + "\n\nrecap b:\n" + second,
@@ -477,6 +494,9 @@ func (p *Plugin) teach(ctx context.Context, guildID string, pk packed, posted, w
 		return out
 	}
 	shown, mentioned := clusters(posted), clusters(written)
+	// A highlight parse dropped was still about something: with any dropped,
+	// what the model left out can't be told, and no negative is taught.
+	capped = capped || written.offered > len(written.highlights)
 	// In the order sent, so which ones teach doesn't depend on map order.
 	n := 0
 	for i := 1; i <= len(pk.refs); i++ {
@@ -529,4 +549,27 @@ func markedLine(marked []int) string {
 		ns = append(ns, strconv.Itoa(i+1))
 	}
 	return "marked as noise: highlight " + strings.Join(ns, ", ")
+}
+
+// judged is a recap as the judge reads it: what would be posted, with
+// people back as the aliases of the conversations, so no ID reaches it.
+func judged(r recap, pk packed) string {
+	alias := make(map[string]string, len(pk.users))
+	for a, id := range pk.users {
+		alias[id] = "{" + a + "}"
+	}
+	back := func(s string) string {
+		return userMention.ReplaceAllStringFunc(s, func(t string) string {
+			if a, ok := alias[userMention.FindStringSubmatch(t)[1]]; ok {
+				return a
+			}
+			return "someone"
+		})
+	}
+	var b strings.Builder
+	b.WriteString(back(r.headline))
+	for _, h := range r.highlights {
+		b.WriteString("\n- " + back(h.title) + ": " + back(h.body))
+	}
+	return b.String()
 }

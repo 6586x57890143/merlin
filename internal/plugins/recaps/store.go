@@ -79,8 +79,9 @@ type Store interface {
 	Vote(ctx context.Context, guildID, messageID, userID string, useful *bool, noise []int, at time.Time) ([]int, error)
 	// Verdicts are what members said since, recap by recap, newest first.
 	Verdicts(ctx context.Context, guildID string, since time.Time) ([]Verdict, error)
-	// Voters is how many members have said anything since.
-	Voters(ctx context.Context, guildID string, since time.Time) (int, error)
+	// Voters is how many members have said anything since, of the recaps
+	// posted as messageIDs, or of any for nil.
+	Voters(ctx context.Context, guildID string, since time.Time, messageIDs []string) (int, error)
 	// Stamp starts a proposal at at, if the config is still as read: no
 	// reset, win or other proposal since. Propose sets notes as the candidate
 	// of the proposal stamped at at, if nothing has moved since.
@@ -241,10 +242,10 @@ func (s *pgStore) Vote(ctx context.Context, guildID, messageID, userID string, u
 	if err := s.pool.QueryRow(ctx, `INSERT INTO recaps_feedback AS f (guild_id, message_id, user_id, useful, noise, at)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (guild_id, message_id, user_id) DO UPDATE SET
-			useful = COALESCE(EXCLUDED.useful, CASE WHEN f.at < COALESCE((SELECT notes_revised_at FROM recaps_config WHERE guild_id = $1), '-infinity')
+			useful = COALESCE(EXCLUDED.useful, CASE WHEN f.at < (SELECT COALESCE(GREATEST(notes_revised_at, tournament_at), '-infinity') FROM recaps_config WHERE guild_id = $1)
 				THEN NULL ELSE f.useful END),
 			noise = CASE WHEN $7 THEN EXCLUDED.noise
-				WHEN f.at < COALESCE((SELECT notes_revised_at FROM recaps_config WHERE guild_id = $1), '-infinity') THEN '{}'
+				WHEN f.at < (SELECT COALESCE(GREATEST(notes_revised_at, tournament_at), '-infinity') FROM recaps_config WHERE guild_id = $1) THEN '{}'
 				ELSE f.noise END,
 			at = EXCLUDED.at
 		RETURNING noise`, guildID, messageID, userID, useful, n, at, noise != nil).Scan(&kept); err != nil {
@@ -260,7 +261,7 @@ func (s *pgStore) Vote(ctx context.Context, guildID, messageID, userID string, u
 func (s *pgStore) Verdicts(ctx context.Context, guildID string, since time.Time) ([]Verdict, error) {
 	rows, err := s.pool.Query(ctx, `SELECT r.channel_id, f.message_id, f.useful, f.noise FROM recaps_feedback f
 		JOIN recaps_runs r ON r.guild_id = f.guild_id AND r.message_id = f.message_id
-		WHERE f.guild_id = $1 AND f.at >= $2 ORDER BY r.created_at DESC`, guildID, since)
+		WHERE f.guild_id = $1 AND f.at >= $2 AND r.created_at >= $2 ORDER BY r.created_at DESC`, guildID, since)
 	if err != nil {
 		return nil, fmt.Errorf("recaps store: verdicts: %w", err)
 	}
@@ -337,12 +338,13 @@ func (s *pgStore) Played(ctx context.Context, guildID, candidate string, at time
 	return nil
 }
 
-func (s *pgStore) Voters(ctx context.Context, guildID string, since time.Time) (int, error) {
+func (s *pgStore) Voters(ctx context.Context, guildID string, since time.Time, messageIDs []string) (int, error) {
 	var n int
 	if err := s.pool.QueryRow(ctx, `SELECT count(DISTINCT f.user_id) FROM recaps_feedback f
 		JOIN recaps_runs r ON r.guild_id = f.guild_id AND r.message_id = f.message_id
-		WHERE f.guild_id = $1 AND f.at >= $2 AND (f.useful IS NOT NULL OR cardinality(f.noise) > 0)`,
-		guildID, since).Scan(&n); err != nil {
+		WHERE f.guild_id = $1 AND f.at >= $2 AND r.created_at >= $2 AND (f.useful IS NOT NULL OR cardinality(f.noise) > 0)
+			AND ($3::text[] IS NULL OR f.message_id = ANY($3))`,
+		guildID, since, messageIDs).Scan(&n); err != nil {
 		return 0, fmt.Errorf("recaps store: voters: %w", err)
 	}
 	return n, nil

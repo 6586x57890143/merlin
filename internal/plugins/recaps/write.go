@@ -96,16 +96,19 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 func (p *Plugin) post(ix *core.Ix, cfg Config) {
 	defer p.release(ix.GuildID)
 	var o outcome
+	var posted string
 	defer func() {
 		if r := recover(); r != nil {
 			p.log.Error("recaps: panic", "guild", ix.GuildID, "value", r)
-			// Never leave the channel a "thinking" placeholder.
-			p.failed(ix, o, fmt.Errorf("recaps: panic: %v", r))
+			// Never leave the channel a "thinking" placeholder, and never
+			// write a failure over a recap that is already up.
+			if posted == "" {
+				p.failed(ix, o, fmt.Errorf("recaps: panic: %v", r))
+			}
 		}
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
-	var posted string
 	// What was paid for is booked whether or not anything is posted, and
 	// registered first so a panic after the call books it too. Booked once:
 	// as soon as a recap is up, so a vote on it a moment later finds it.

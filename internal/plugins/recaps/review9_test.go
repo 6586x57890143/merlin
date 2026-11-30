@@ -79,3 +79,24 @@ func TestALoserIsNotProposedAgain(t *testing.T) {
 		t.Fatal("the same feedback was paid for again after a loss")
 	}
 }
+
+// The judge reads what would be posted, with people as aliases: no IDs.
+func TestTheJudgeReadsWhatWouldBePosted(t *testing.T) {
+	pk := packedFor()
+	r := recap{headline: "a day with <@11>", highlights: []highlight{{title: "t", body: "<@12> and <@99> argued"}}}
+	got := judged(r, pk)
+	if got != "a day with {u1}\n- t: {u2} and someone argued" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// With recaps switched off, votes are refused and nothing is learnt.
+func TestNoVotesWhileOff(t *testing.T) {
+	r := newRig(t)
+	r.store.runs = []Run{{GuildID: guild, ChannelID: general, MessageID: "500", CreatedAt: now, Highlights: 2}}
+	r.store.cfg.Enabled = false
+	r.click(t, "1", voteUp, "500")
+	if len(r.store.votes) != 0 {
+		t.Fatal("a vote was saved while recaps were off")
+	}
+}

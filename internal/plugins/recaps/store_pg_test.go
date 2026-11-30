@@ -94,7 +94,7 @@ func TestPostgresStore(t *testing.T) {
 	vote("u1", &no, nil)
 	vote("u2", nil, []int{2})
 	vote("u3", nil, nil)
-	vs, err := s.Verdicts(ctx, g, day.Add(-time.Hour))
+	vs, err := s.Verdicts(ctx, g, day.Add(-3*time.Hour))
 	ok(err)
 	if len(vs) != 1 || vs[0].ChannelID != "c" || vs[0].Useful != 0 || vs[0].NotUseful != 1 || vs[0].Noise[0] != 1 || vs[0].Noise[2] != 2 {
 		t.Fatalf("verdicts %+v", vs)
@@ -160,7 +160,7 @@ func TestPostgresStore(t *testing.T) {
 	if took, err := s.Propose(ctx, g, "- c", stamp); err != nil || !took {
 		t.Fatal("a proposal did not take", err)
 	}
-	if n, err := s.Voters(ctx, g, day.Add(-time.Hour)); err != nil || n != 2 {
+	if n, err := s.Voters(ctx, g, day.Add(-48*time.Hour), nil); err != nil || n != 2 {
 		t.Fatalf("voters %d %v", n, err)
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM recaps_feedback WHERE guild_id = $1`, g); err != nil {
@@ -171,5 +171,38 @@ func TestPostgresStore(t *testing.T) {
 	ok(err)
 	if n < 1 {
 		t.Fatalf("pruned %d", n)
+	}
+}
+
+// A click after a tournament starts the member over: old marks don't ride
+// the new click past it.
+func TestOldMarksAreClearedAfterATournament(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := context.Background()
+	s := NewPostgresStore(pool)
+	const g = "recaps-test-marks"
+	clear := func() {
+		for _, table := range []string{"recaps_config", "recaps_runs", "recaps_feedback"} {
+			if _, err := pool.Exec(ctx, `DELETE FROM `+table+` WHERE guild_id = $1`, g); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	clear()
+	t.Cleanup(clear)
+	day := time.Now().UTC().Truncate(time.Second)
+	if err := s.SetEnabled(ctx, g, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Vote(ctx, g, "m", "u", nil, []int{0, 1}, day.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Played(ctx, g, "", day.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	marked, err := s.Vote(ctx, g, "m", "u", &yes, nil, day)
+	if err != nil || len(marked) != 0 {
+		t.Fatalf("old marks rode a new click past a tournament: %v %v", marked, err)
 	}
 }
