@@ -118,9 +118,21 @@ func TestPostgresStore(t *testing.T) {
 	if c.Notes != "- a" || c.Candidate != "" || !c.TournamentAt.Equal(day.Add(2*time.Hour)) {
 		t.Fatalf("lost %+v", c)
 	}
-	ok(s.ResetNotes(ctx, g))
-	if c, _ = s.Config(ctx, g); c.Notes != "" {
+	ok(s.ResetNotes(ctx, g, day.Add(3*time.Hour)))
+	if c, _ = s.Config(ctx, g); c.Notes != "" || !c.ProposedAt.IsZero() || !c.RevisedAt.Equal(day.Add(3*time.Hour)) {
 		t.Fatalf("reset %+v", c)
+	}
+	// A proposal takes only if nothing moved since its stamp.
+	stamp := day.Add(4 * time.Hour)
+	ok(s.SetCandidate(ctx, g, "", stamp))
+	if took, err := s.Propose(ctx, g, "- c", stamp.Add(time.Second)); err != nil || took {
+		t.Fatal("a proposal took over another's stamp", err)
+	}
+	if took, err := s.Propose(ctx, g, "- c", stamp); err != nil || !took {
+		t.Fatal("a proposal did not take", err)
+	}
+	if n, err := s.Voters(ctx, g, day.Add(-time.Hour)); err != nil || n != 2 {
+		t.Fatalf("voters %d %v", n, err)
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM recaps_feedback WHERE guild_id = $1`, g); err != nil {
 		t.Fatal(err)

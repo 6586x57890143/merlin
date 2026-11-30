@@ -106,13 +106,15 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 	defer func() {
 		run := Run{
 			GuildID: ix.GuildID, ChannelID: ix.ChannelID, MessageID: posted, CreatedAt: p.now(), WindowHours: int(o.plan.window.Hours()),
-			Tier: o.plan.tier.name, Read: o.read, Kept: o.plan.kept, Sent: o.sent, Highlights: len(o.recap.highlights), Cost: o.cost,
+			Tier: o.plan.tier.name, Read: o.read, Kept: o.plan.kept, Sent: o.sent, Highlights: len(o.recap.highlights), Cost: o.cost - o.learning,
 		}
 		if run.Cost > 0 || run.MessageID != "" {
 			if err := p.store.AddRun(book, run); err != nil {
 				p.log.Error("recaps: book run", "guild", ix.GuildID, "err", err)
 			}
 		}
+		// What a tournament spent is learning, booked as its own.
+		p.bookLearning(book, ix.GuildID, o.learning)
 	}()
 	err := p.compose(ctx, ix.GuildID, ix.ChannelID, cfg, &o)
 	ctx = book
@@ -120,6 +122,7 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		p.failed(ix, o, err)
 		return
 	}
+	o.recap.highlights = fit(ix.GuildID, o.recap)
 	id, err := ix.FollowUpEmbedPosted(p.embed(ctx, ix.GuildID, o), feedback(o))
 	if err != nil {
 		// Never leave the channel a "thinking" placeholder.
@@ -177,26 +180,38 @@ func (p *Plugin) embed(ctx context.Context, guildID string, o outcome) discord.E
 	} else {
 		b.WriteString(o.recap.headline)
 	}
-	for _, h := range o.recap.highlights {
-		var where []string
-		for i, m := range h.links {
-			label := "jump"
-			if i > 0 {
-				label = fmt.Sprint(i + 1)
-			}
-			where = append(where, "["+label+"]("+core.MessageLink(guildID, m.channelID, m.id)+")")
-		}
-		part := "\n\n**" + h.title + "**\n" + h.body + "\n-# " + core.MentionChannel(h.links[0].channelID) + " · " + strings.Join(where, " ")
-		// Whole highlights, in the order written, to Discord's limit: one cut
-		// in half loses its links.
-		if b.Len()+len(part) > descriptionRoom {
-			break
-		}
-		b.WriteString(part)
+	for _, h := range fit(guildID, o.recap) {
+		b.WriteString(part(guildID, h))
 	}
 	e := core.Embed(core.ColorInfo, title, core.TruncateEmbedDescription(b.String()))
 	e.Footer = &discord.EmbedFooter{Text: footer(o)}
 	return e
+}
+
+// fit is the highlights that go into the embed: whole ones, in the order
+// written, to Discord's limit, since one cut in half loses its links. The
+// noise picker and the booked count are these, never the rest.
+func fit(guildID string, r recap) []highlight {
+	size := len(r.headline) + 200 // the quiet line or headline, with room
+	for i, h := range r.highlights {
+		if size += len(part(guildID, h)); size > descriptionRoom {
+			return r.highlights[:i]
+		}
+	}
+	return r.highlights
+}
+
+// part is one highlight as the embed shows it.
+func part(guildID string, h highlight) string {
+	var where []string
+	for i, m := range h.links {
+		label := "jump"
+		if i > 0 {
+			label = fmt.Sprint(i + 1)
+		}
+		where = append(where, "["+label+"]("+core.MessageLink(guildID, m.channelID, m.id)+")")
+	}
+	return "\n\n**" + h.title + "**\n" + h.body + "\n-# " + core.MentionChannel(h.links[0].channelID) + " · " + strings.Join(where, " ")
 }
 
 // footer is what one recap read and what it cost.

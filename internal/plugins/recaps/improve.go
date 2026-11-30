@@ -186,17 +186,24 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	if err != nil {
 		return err
 	}
-	said, voters := 0, 0
+	said := 0
 	for _, v := range vs {
 		said += v.Useful + v.NotUseful
-		voters += v.Voters
 		for _, n := range v.Noise {
 			said += n
 		}
 	}
 	// Enough said, and by more than one member: one person's marks are one
-	// person's taste.
-	if said < proposeAfter || voters < minVoters {
+	// person's taste, however many recaps they are spread over.
+	if said < proposeAfter {
+		return errNotYet
+	}
+	if voters, err := p.store.Voters(ctx, guildID, since); err != nil || voters < minVoters {
+		return errNotYet
+	}
+	// With no budget to learn on, the feedback waits rather than being spent
+	// on a wait.
+	if spent, limit, ok := p.engine.Budget(ctx, guildID); !ok || spent >= limit*learnReserve {
 		return errNotYet
 	}
 	var b strings.Builder
@@ -247,7 +254,8 @@ func (p *Plugin) propose(ctx context.Context, guildID string) error {
 	if notes == cfg.Notes {
 		return nil // nothing new to try
 	}
-	if err := p.store.SetCandidate(ctx, guildID, notes, now); err != nil {
+	// Only if nothing moved meanwhile: an admin's reset wins.
+	if took, err := p.store.Propose(ctx, guildID, notes, now); err != nil || !took {
 		return err
 	}
 	p.record(ctx, guildID, core.ActorSystem, "recaps.notes_proposed", "", fmt.Sprintf("notes=%q cost=%q", notes, dollars(a.Cost)))
@@ -363,6 +371,13 @@ func (p *Plugin) tournament(ctx context.Context, guildID string, cfg Config, o *
 	if rr, err = p.publishable(ctx, guildID, rr); err != nil || len(rr.highlights) == 0 {
 		return champ
 	}
+	// Held to the same check: a champion with nothing postable left would
+	// cost the recap. The rival is posted, and the notes are untouched.
+	if cr, err := parse(champ, pk, o.plan.tier.highlights); err != nil {
+		return rival.Text
+	} else if cr, err = p.publishable(ctx, guildID, cr); err != nil || len(cr.highlights) == 0 {
+		return rival.Text
+	}
 	// Which is a is a coin's toss: a judge leans to what it reads first.
 	first, second, rivalFirst := champ, rival.Text, p.coin()
 	if rivalFirst {
@@ -420,9 +435,11 @@ func (p *Plugin) teach(ctx context.Context, guildID string, pk packed, r recap) 
 			cited[m.id] = true
 		}
 	}
+	// In the order sent, so which ones teach doesn't depend on map order.
 	n := 0
-	for _, m := range pk.refs {
-		if !weak(m) {
+	for i := 1; i <= len(pk.refs); i++ {
+		m, ok := pk.refs[fmt.Sprintf("m%d", i)]
+		if !ok || !weak(m) {
 			continue
 		}
 		if n++; n > teachMax {

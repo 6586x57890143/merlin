@@ -206,8 +206,13 @@ func (p *Plugin) costRows(ctx context.Context, guildID string) ([][2]string, boo
 			continue
 		}
 		rows = append(rows, [2]string{s.label, fmt.Sprintf("%s · %d posted · %d calls", dollars(sp.Cost), sp.Recaps, sp.Calls)})
-		if s.label == "30 days" && sp.Calls > 0 {
-			rows = append(rows, [2]string{"per call", dollars(sp.Cost / float64(sp.Calls))})
+		if s.label == "30 days" {
+			if sp.Calls > 0 {
+				rows = append(rows, [2]string{"per call", dollars((sp.Cost - sp.Learning) / float64(sp.Calls))})
+			}
+			if sp.Learning > 0 {
+				rows = append(rows, [2]string{"of it learning", dollars(sp.Learning)})
+			}
 		}
 	}
 	spent, limit, ok := p.engine.Budget(ctx, guildID)
@@ -412,9 +417,9 @@ func (p *Plugin) resetNotes(ctx context.Context, ix *core.Ix) string {
 	if err != nil {
 		return fmt.Sprintf("✗ The settings could not be read: %v", err)
 	}
-	if err := p.store.ResetNotes(ctx, ix.GuildID); err != nil {
+	if err := p.store.ResetNotes(ctx, ix.GuildID, p.now()); err != nil {
 		return fmt.Sprintf("✗ Not saved: %v", err)
 	}
 	p.record(ctx, ix.GuildID, ix.UserID, "recaps.notes_reset", fmt.Sprintf("%q", cfg.Notes), "")
-	return "✓ Notes cleared. Recaps start learning again from the next feedback."
+	return "✓ Notes cleared. Only feedback from now on teaches the next ones."
 }

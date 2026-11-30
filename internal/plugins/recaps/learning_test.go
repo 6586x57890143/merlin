@@ -59,7 +59,7 @@ func (s *memStore) Verdicts(context.Context, string, time.Time) ([]Verdict, erro
 		if !ok {
 			continue
 		}
-		v := Verdict{ChannelID: r.ChannelID, MessageID: r.MessageID, Noise: map[int]int{}, Voters: len(vs)}
+		v := Verdict{ChannelID: r.ChannelID, MessageID: r.MessageID, Noise: map[int]int{}}
 		for _, x := range vs {
 			if x.useful != nil && *x.useful {
 				v.Useful++
@@ -97,10 +97,32 @@ func (s *memStore) Played(_ context.Context, _ string, at time.Time) error {
 	return s.edit(func(c *Config) { c.TournamentAt = at })
 }
 
-func (s *memStore) ResetNotes(context.Context, string) error {
+func (s *memStore) ResetNotes(_ context.Context, _ string, at time.Time) error {
 	return s.edit(func(c *Config) {
-		c.Notes, c.Candidate, c.RevisedAt, c.ProposedAt, c.TournamentAt = "", "", time.Time{}, time.Time{}, time.Time{}
+		c.Notes, c.Candidate, c.RevisedAt, c.ProposedAt, c.TournamentAt = "", "", at, time.Time{}, time.Time{}
 	})
+}
+
+func (s *memStore) Voters(context.Context, string, time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	users := map[string]bool{}
+	for _, vs := range s.votes {
+		for u := range vs {
+			users[u] = true
+		}
+	}
+	return len(users), nil
+}
+
+func (s *memStore) Propose(_ context.Context, _, notes string, at time.Time) (bool, error) {
+	took := false
+	err := s.edit(func(c *Config) {
+		if c.ProposedAt.Equal(at) && c.Candidate == "" {
+			c.Candidate, took = notes, true
+		}
+	})
+	return took, err
 }
 
 func (e *fakeEngine) Unlike(_ context.Context, _, _, text string) bool {
