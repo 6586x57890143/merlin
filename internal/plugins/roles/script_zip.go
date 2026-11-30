@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/disgoorg/disgo/discord"
-	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/6586x57890143/merlin/internal/core"
@@ -120,9 +119,10 @@ func (p *Plugin) nudge(guildID, userID string, channelID, messageID snowflake.ID
 		AllowedMentions:  &discord.AllowedMentions{},
 	}
 	_, err = p.ops(guildID).CreateMessage(channelID, msg)
-	if err != nil && core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeUnknownMessage)) {
-		// Their message is already gone (deleted by a mod or aimod): say it
-		// plainly in the channel instead.
+	if err != nil {
+		// Most likely their message is already gone (deleted by a mod or
+		// aimod), which Discord reports as an invalid form, not an unknown
+		// message: say it plainly in the channel instead.
 		msg.MessageReference = nil
 		_, err = p.ops(guildID).CreateMessage(channelID, msg)
 	}
@@ -771,6 +771,8 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 	if capped {
 		quiet = quiet[:maxZipPerRun]
 	}
+	// The voice kick is skipped for these: see quietStrip.
+	ctx = context.WithValue(ctx, quietStripKey{}, true)
 	var zipped []string
 	failed := 0
 	for _, t := range quiet {

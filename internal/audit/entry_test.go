@@ -49,7 +49,7 @@ var callSites = []struct{ action, old, new string }{
 	{"recaps.notes_kept", "", `candidate="- new" reason="a is more accurate"`},
 	{"recaps.notes_reset", `"- old"`, ""},
 	{"roles.zip", "", "users=[<@1001> <@1002>] bag=<@&501>"},
-	{"roles.rezippened", "", "zipped=12 failed=1 quiet_days=7 bag=<@&501> capped_at=300"},
+	{"roles.rezippened", "", "zipped=12 failed=1 quiet_days=7 bag=<@&501> capped_at=60"},
 	{"roles.rezip_skipped", "", `reason="statistics saw nobody at all in the window"`},
 	{"roles.zip_copy_made", "", "copy=<@&502> source=<@&501>"},
 	{"roles.zip_bag_emptied", "", "freed=40 left=2 bag=<@&502>"},

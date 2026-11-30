@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/6586x57890143/merlin/internal/core"
 	"github.com/6586x57890143/merlin/internal/scheduler"
@@ -1378,5 +1379,63 @@ func TestRezipCapsTheRun(t *testing.T) {
 	}
 	if n != maxZipPerRun {
 		t.Fatalf("bagged %d, cap %d", n, maxZipPerRun)
+	}
+}
+
+// TestHandZipKicksVoice: only the weekly run skips the voice kick; a mod's
+// /zip on somebody in a call takes them out of it.
+func TestHandZipKicksVoice(t *testing.T) {
+	p, ops, _, _, _, _, _, _ := zipFixture(t)
+	ops.setMember(zg, "7000140", []string{human})
+	handlerSession(t)
+	p.handleZip(context.Background(), topInteraction("zip", userArg("user", "7000140")))
+	if !slices.Contains(ops.voiceKickCalls, "7000140") {
+		t.Fatalf("expected a voice kick, got %v", ops.voiceKickCalls)
+	}
+}
+
+// TestHandRemovedBagReleaseCountsAsUnzip: a mod who took the bag off by
+// hand and then ran /roles release still gives the member a fresh start.
+func TestHandRemovedBagReleaseCountsAsUnzip(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo()) // bag off by hand
+	rec, _, _ := store.GetJail(context.Background(), zg, "7000140")
+	if err := p.releaseJail(context.Background(), zg, "7000140", rec, "7000101"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := zs.UnzippedSince(context.Background(), zg, rezipNow.Add(-time.Minute)); !got["7000140"] {
+		t.Fatal("a hand removal plus release should count as unzipping")
+	}
+}
+
+// refusingReplies refuses any message that replies to another, standing
+// in for Discord refusing a reply to a message that was deleted.
+type refusingReplies struct{ *fakeOps }
+
+func (r refusingReplies) CreateMessage(channelID snowflake.ID, m discord.MessageCreate) (*discord.Message, error) {
+	if m.MessageReference != nil {
+		return nil, errors.New("50035: message_reference: Unknown message")
+	}
+	return r.fakeOps.CreateMessage(channelID, m)
+}
+
+// TestNudgeFallsBackToAPlainMessage: a reply that can't be made (theirs is
+// gone) is said plainly in the channel instead.
+func TestNudgeFallsBackToAPlainMessage(t *testing.T) {
+	p, ops, _, _, _, _, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	p.ops = func(string) DiscordMemberOps { return refusingReplies{ops} }
+	p.nudge(zg, "7000140", core.ID(zipRoom), 9000001)
+	ops.mu.Lock()
+	defer ops.mu.Unlock()
+	if len(ops.dmSends) != 1 || ops.dmSends[0].data.MessageReference != nil {
+		t.Fatalf("expected one plain message, got %+v", ops.dmSends)
 	}
 }

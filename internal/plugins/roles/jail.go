@@ -382,7 +382,11 @@ func (p *Plugin) applyJail(ctx context.Context, guildID, jailRoleID string, t ja
 	}
 
 	if !t.absent {
-		if _, err := p.stripToJailRoles(guildID, userID, newRoles); err != nil {
+		strip := p.stripToJailRoles
+		if quietStrip(ctx) {
+			strip = p.stripRolesOnly
+		}
+		if _, err := strip(guildID, userID, newRoles); err != nil {
 			if definitiveWriteRefusal(err) {
 				writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stateWriteTimeout)
 				defer cancel()
@@ -417,6 +421,31 @@ func (p *Plugin) applyJail(ctx context.Context, guildID, jailRoleID string, t ja
 // A jail is this one role edit and nothing else. There used to be a
 // member-level deny on every "at risk" channel too, against a role the
 // guild's Onboarding flow handed back; that is gone (jailMemberShape).
+// quietStripKey marks a context whose jails skip the voice kick: only the
+// weekly rezippening sets it (script_zip.go), whose members weren't in
+// voice all window, and for whom the kick would be a second member edit
+// each against the guild's hourly budget. Every other path kicks.
+type quietStripKey struct{}
+
+func quietStrip(ctx context.Context) bool {
+	on, _ := ctx.Value(quietStripKey{}).(bool)
+	return on
+}
+
+// stripRolesOnly is stripToJailRoles without the voice kick.
+func (p *Plugin) stripRolesOnly(guildID, userID string, newRoles []string) (*discord.Member, error) {
+	roles := core.IDs(newRoles)
+	m, err := p.ops(guildID).UpdateMember(core.ID(guildID), core.ID(userID), discord.MemberUpdate{Roles: &roles})
+	if err != nil {
+		if core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeUnknownRole)) {
+			p.forgetJailRole(guildID)
+			p.forgetVacationRole(guildID)
+		}
+		return nil, err
+	}
+	return m, nil
+}
+
 func (p *Plugin) stripToJailRoles(guildID, userID string, newRoles []string) (*discord.Member, error) {
 	roles := core.IDs(newRoles)
 	m, err := p.ops(guildID).UpdateMember(core.ID(guildID), core.ID(userID), discord.MemberUpdate{Roles: &roles})
@@ -435,13 +464,7 @@ func (p *Plugin) stripToJailRoles(guildID, userID string, newRoles []string) (*d
 		}
 		return nil, err
 	}
-	// A bag needs no voice kick: the rezippening bags only people who
-	// weren't in voice all window, and the kick is a member edit of its own
-	// against the guild's hourly budget, which a run would otherwise spend
-	// twice per member.
-	if len(newRoles) == 0 || !p.zipBags(guildID).holds(newRoles[0]) {
-		p.disconnectFromVoice(guildID, userID)
-	}
+	p.disconnectFromVoice(guildID, userID)
 	return m, nil
 }
 
@@ -851,6 +874,12 @@ func (p *Plugin) releaseJailGuarded(ctx context.Context, guildID, userID string,
 	}
 	if !markerGoneIsOurs && !slices.Contains(core.IDStrings(member.RoleIDs), rec.JailRoleID) {
 		p.log.Info("roles: jail marker already gone, treating as already released", "guild", guildID, "user", userID)
+		if p.zips != nil && p.sentenceFor(guildID, rec.JailRoleID) == zipSentence {
+			// Out of a bag by somebody's hand: still a fresh start.
+			if err := p.zips.MarkUnzipped(ctx, guildID, userID, p.now()); err != nil {
+				p.log.Error("roles: zip: record unzip", "guild", guildID, "user", userID, "err", err)
+			}
+		}
 		return p.store.DeleteJail(ctx, guildID, userID)
 	}
 
