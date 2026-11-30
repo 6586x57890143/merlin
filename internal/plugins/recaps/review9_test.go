@@ -59,6 +59,7 @@ func TestABlockedTopicIsNotNoise(t *testing.T) {
 // A candidate that lost isn't proposed again from the same feedback.
 func TestALoserIsNotProposedAgain(t *testing.T) {
 	r := newRig(t)
+	publicGuild(r)
 	r.history.posted = map[snowflake.ID]string{500: "a day\n\n**the patch argument**\nbody"}
 	r.store.runs = []Run{{GuildID: guild, ChannelID: general, MessageID: "500", CreatedAt: now.Add(-48 * time.Hour), Highlights: 1}}
 	r.engine.out = notesJSON("the same rewrite")
@@ -98,5 +99,21 @@ func TestNoVotesWhileOff(t *testing.T) {
 	r.click(t, "1", voteUp, "500")
 	if len(r.store.votes) != 0 {
 		t.Fatal("a vote was saved while recaps were off")
+	}
+}
+
+// A recap in a staff room is for its readers: its votes never shape the
+// guild's notes.
+func TestAStaffRecapTeachesNothing(t *testing.T) {
+	r := newRig(t)
+	publicGuild(r)
+	r.history.posted = postedRecap()
+	r.store.runs = []Run{{GuildID: guild, ChannelID: staff, MessageID: "500", CreatedAt: now, Highlights: 2}}
+	r.engine.out = notesJSON("staff matters")
+	for _, u := range []string{"1", "2", "3", "4", "5"} {
+		r.click(t, u, voteUp, "500")
+	}
+	if r.engine.asked() != 0 {
+		t.Fatal("a staff room's recap shaped the notes")
 	}
 }

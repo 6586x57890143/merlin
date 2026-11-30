@@ -11,6 +11,7 @@ import (
 // A rewrite that fails still starts the wait: the next click pays nothing.
 func TestAFailedRewriteWaits(t *testing.T) {
 	r := newRig(t)
+	publicGuild(r)
 	r.history.posted = postedRecap()
 	r.store.runs = []Run{{GuildID: guild, ChannelID: general, MessageID: "500", CreatedAt: now, Highlights: 2}}
 	r.engine.out = "not json"
@@ -29,6 +30,7 @@ func TestAFailedRewriteWaits(t *testing.T) {
 // One member alone can't rewrite the notes, however much they mark.
 func TestOneMemberIsNotEnough(t *testing.T) {
 	r := newRig(t)
+	publicGuild(r)
 	r.history.posted = postedRecap()
 	r.store.runs = []Run{{GuildID: guild, ChannelID: general, MessageID: "500", CreatedAt: now, Highlights: 6}}
 	r.engine.out = notesJSON("whatever one member wants")
@@ -88,6 +90,7 @@ func TestAVoteOnNoRecap(t *testing.T) {
 // One member across several recaps is still one member.
 func TestOneMemberAcrossRecaps(t *testing.T) {
 	r := newRig(t)
+	publicGuild(r)
 	r.history.posted = postedRecap()
 	for _, id := range []string{"500", "501", "502"} {
 		r.store.runs = append(r.store.runs, Run{GuildID: guild, ChannelID: general, MessageID: id, CreatedAt: now, Highlights: 2})
@@ -105,6 +108,7 @@ func TestOneMemberAcrossRecaps(t *testing.T) {
 // With the learning budget spent, feedback waits: no call, no stamp.
 func TestNoBudgetKeepsTheFeedback(t *testing.T) {
 	r := newRig(t)
+	publicGuild(r)
 	r.history.posted = postedRecap()
 	r.store.runs = []Run{{GuildID: guild, ChannelID: general, MessageID: "500", CreatedAt: now, Highlights: 2}}
 	r.engine.noKey = true
@@ -154,6 +158,7 @@ func TestThePickerMatchesTheEmbed(t *testing.T) {
 // what was said before still counts.
 func TestAFailedAttemptKeepsTheFeedback(t *testing.T) {
 	r := newRig(t)
+	publicGuild(r)
 	r.history.posted = postedRecap()
 	r.store.runs = []Run{{GuildID: guild, ChannelID: general, MessageID: "500", CreatedAt: now, Highlights: 2}}
 	r.engine.out = "not json"

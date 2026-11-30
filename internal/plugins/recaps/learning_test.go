@@ -216,6 +216,7 @@ func TestVotesAreCounted(t *testing.T) {
 // nothing members wrote goes to the reviser.
 func TestFeedbackProposesACandidate(t *testing.T) {
 	r := newRig(t)
+	publicGuild(r)
 	r.history.posted = map[snowflake.ID]string{500: "a day\n\n**the patch argument**\nbody text from the recap\n-# <#300>\n\n**greetings**\nhello"}
 	r.store.runs = []Run{{GuildID: guild, ChannelID: general, MessageID: "500", CreatedAt: now, Highlights: 2}}
 	r.engine.out = notesJSON("leave out greetings", "say how arguments ended")

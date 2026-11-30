@@ -61,13 +61,13 @@ recap.writing:
 
 recap.not_here:
   - "i couldn't find this channel, so i can't tell who would read a recap here"
-  - "this channel is a mystery to me right now. try again in a moment"
-  - "i can't see where i am, so no recap here just now"
-  - "i lost track of this channel. ask me again in a bit"
-  - "i couldn't look this channel up. give it a moment and try again"
-  - "no recap: i can't tell who reads this channel"
-  - "this channel didn't show up for me. try again shortly"
-  - "i can't place this channel right now, try again in a minute"
+  - "no recap here: i can't see this channel well enough to know who reads it"
+  - "i can't place this channel, so i won't post a recap in it"
+  - "this channel is hidden from me, so no recap here"
+  - "i can't tell who reads this channel. try asking in its parent channel"
+  - "no recap: i can't look this channel up"
+  - "this channel didn't show up for me, so i can't recap here"
+  - "i can't work out who reads this one, so i'll pass"
 
 recap.unavailable:
   - "there's no ai budget left for a recap today, or no key on /aimod settings"
