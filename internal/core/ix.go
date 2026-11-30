@@ -304,10 +304,21 @@ func (ix *Ix) FollowUpEmbedWithFiles(embed discord.Embed, extra ...*discord.File
 
 // FollowUpEmbedWithComponents is the core helper of the same name.
 func (ix *Ix) FollowUpEmbedWithComponents(embed discord.Embed, components []discord.LayoutComponent) error {
-	return ix.edit(discord.MessageUpdate{
+	_, err := ix.FollowUpEmbedPosted(embed, components)
+	return err
+}
+
+// FollowUpEmbedPosted is FollowUpEmbedWithComponents for a caller that keeps
+// the posted message's ID.
+func (ix *Ix) FollowUpEmbedPosted(embed discord.Embed, components []discord.LayoutComponent) (string, error) {
+	m, err := ix.Rest.UpdateInteractionResponse(ix.I.ApplicationID(), ix.I.Token(), discord.MessageUpdate{
 		Embeds: &[]discord.Embed{Bulleted(embed)}, Components: &components, Files: EmbedUploads(embed),
 		Attachments: noAttachments(), AllowedMentions: noPings(),
 	})
+	if err != nil || m == nil {
+		return "", err
+	}
+	return m.ID.String(), nil
 }
 
 // DeferUpdate is DeferUpdate: a click acknowledged, nothing changed yet.

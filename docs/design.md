@@ -880,6 +880,22 @@ There is no `why` command: the footer already says why.
 
 **Another bird's messages are translated on its ask.** skua's whispers go out through skua's webhook, which dragoman skips like every bot and webhook message, so they stayed foreign. Reading webhook messages would mean telling a whisper from every other bot's post and editing a message merlin doesn't own. Instead skua asks over cygnet's link with the text and IDs, and edits its own whisper. merlin decides as it would for a message in that channel, so a guild that turned dragoman off, or a member who opted out, is honoured whoever asks.
 
+### Recaps (`internal/plugins/recaps`)
+
+On request, what happened over the last day: topics, discussions, who was in them, with the noise left out.
+
+**Read on request, not collected.** A rolling buffer from the gateway would have been quicker to answer from, and would have meant holding every member's words for a day in case somebody asked, lost on every deploy or kept in Postgres. Reading history when a recap is asked for keeps nothing: the words exist in memory for the minute it takes and are gone when the recap is posted. It also gets reaction counts as they finally stand, which a buffer would have had to follow event by event. The cost is a few seconds of paging, bounded by `readBudget` and the caps, and channels whose last message is older than the window are never asked for at all.
+
+**Public means what an ordinary member can read.** The recap is posted for everyone, so anything it reads must already be readable by everyone. `adminconfig.everyoneCanRead` answers yes when unsure, which is right for a warning and wrong here, and reads @everyone alone, which on a server that gates everything behind a member role would read nothing. `seenBy` takes @everyone's permissions plus the member role's and applies the channel's overwrites for each, and anything it can't decide, including roles it couldn't fetch, is private.
+
+**The filter is code, the judgement is the model's.** Everything that can be decided without a model is: a channel's "lol"s, bot commands, link drops nobody answered, repeats. What survives is scored by words and by what the room did with it, because reactions and replies are the only signal of interest that comes free and can't be faked by one person typing more. A message the room took up is kept whatever it says. Conversations are bursts in one channel, and one needs two people and three messages, or one message the room piled onto, to count; one person talking to themselves is not a conversation.
+
+**How much is said follows how much happened.** The window is twelve hours when they hold four conversations of substance, so a busy server's recap is about today, and a day otherwise. The number of conversations picks a tier, and the tier sets how many highlights are asked for, how much of the window is sent and how many tokens may come back. A window with none is `quiet` and makes no call at all: the cheapest recap is the one that says nothing happened without asking a model to say it.
+
+**Aliases, not names.** Members go to the model as `u1` and messages as `m1`. They cost fewer tokens than names and IDs, and the model can only refer to what it was shown: an alias it makes up is dropped, a highlight that cites no real message is dropped, and people come back as mentions that never ping. Links, raw mentions and emoji it writes are stripped, since a planted message can ask for them and the jump links are code's, and `@everyone` is defused before aimod's own publishing check runs over every line.
+
+**The cost is on every recap.** The point of a recap is a running cost somebody can see, so the footer says what each one cost and what it read, kept and sent, and the panel adds them up. A call that failed is still booked: the money was spent.
+
 ### The browser lab (`cmd/lab`, `internal/lab`, `web/lab`)
 
 merlin's own packages compiled to WebAssembly, so two of this codebase's

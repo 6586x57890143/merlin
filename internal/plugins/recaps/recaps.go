@@ -1,0 +1,166 @@
+// Package recaps posts, on request, what happened in a server over the last
+// twelve to twenty four hours: the topics, the discussions and who was in
+// them, with the noise left out.
+//
+// Nothing members write is kept. History is read from Discord when a recap
+// is asked for, filtered and packed here for free, sent to one model call
+// and dropped once the recap is posted; recaps_runs holds counts, IDs and
+// what it cost. The call is aimod's (Engine), on the guild's key and budget,
+// as dragoman's are.
+package recaps
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/rest"
+	"github.com/disgoorg/snowflake/v2"
+
+	"github.com/6586x57890143/merlin/internal/core"
+	"github.com/6586x57890143/merlin/internal/voice"
+)
+
+// Engine is what recaps needs of aimod. Satisfied by *aimod.Plugin, wired in
+// cmd/bot/main.go.
+type Engine interface {
+	Ask(ctx context.Context, guildID string, q core.Prompt) (core.Answer, error)
+	// Publishable is text as it would be reposted in a guild, or "".
+	Publishable(ctx context.Context, guildID, text string) (string, error)
+	Budget(ctx context.Context, guildID string) (spent, limit float64, ok bool)
+}
+
+// History is the slice of disgo's REST client a recap reads with.
+type History interface {
+	GetGuildChannels(guildID snowflake.ID, opts ...rest.RequestOpt) ([]discord.GuildChannel, error)
+	GetActiveGuildThreads(guildID snowflake.ID, opts ...rest.RequestOpt) (*discord.GuildActiveThreads, error)
+	GetRoles(guildID snowflake.ID, opts ...rest.RequestOpt) ([]discord.Role, error)
+	GetMessages(channelID, around, before, after snowflake.ID, limit int, opts ...rest.RequestOpt) ([]discord.Message, error)
+}
+
+// Gate is whether the plugin is on in a guild.
+type Gate interface {
+	PluginEnabled(guildID, plugin string) bool
+}
+
+// Plugin implements core.Plugin.
+type Plugin struct {
+	store   Store
+	engine  Engine
+	gate    Gate
+	history History
+	// memberRole is the role every ordinary member is given, or "": what
+	// they can see counts as public as well as what @everyone can.
+	memberRole func(guildID string) string
+	speaker    voice.Source
+	scanning   bool
+
+	audit    core.AuditWriter
+	commands *core.CommandRouter
+	log      *slog.Logger
+	now      func() time.Time
+	// tick paces page requests across every recap at once (requestGap).
+	tick <-chan time.Time
+	stop func()
+	// wg is the recaps being written, waited for on Shutdown.
+	wg sync.WaitGroup
+
+	mu sync.Mutex
+	// writing is the guilds with a recap under way: one at a time, so two
+	// asks never pay for the same window twice.
+	writing map[string]bool
+}
+
+// New makes the plugin. scanning is whether Discord sends message content;
+// without it the commands register and nothing can be read.
+func New(store Store, engine Engine, gate Gate, memberRole func(guildID string) string, speaker voice.Source, scanning bool) *Plugin {
+	return &Plugin{
+		store: store, engine: engine, gate: gate, memberRole: memberRole, speaker: speaker, scanning: scanning,
+		now:     func() time.Time { return time.Now().UTC() },
+		writing: map[string]bool{},
+	}
+}
+
+func (p *Plugin) Name() string { return "recaps" }
+
+func (p *Plugin) Init(deps core.Deps) error {
+	p.audit, p.log, p.commands = deps.Audit, deps.Logger, deps.Commands
+	if p.history == nil && deps.Rest != nil {
+		p.history = deps.Rest
+	}
+	if p.tick == nil {
+		t := time.NewTicker(requestGap)
+		p.tick, p.stop = t.C, t.Stop
+	}
+	p.registerCommands()
+	return nil
+}
+
+func (p *Plugin) Start(context.Context) error { return nil }
+
+// Shutdown lets a recap being written finish, so what it cost is booked.
+func (p *Plugin) Shutdown(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		p.wg.Wait()
+		close(done)
+	}()
+	defer func() {
+		if p.stop != nil {
+			p.stop()
+		}
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// ForgetGuild drops what is held for a guild the bot has left.
+func (p *Plugin) ForgetGuild(guildID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.writing, guildID)
+}
+
+// claim reports whether a recap may be written for guildID now, and if so
+// holds the guild until release.
+func (p *Plugin) claim(guildID string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.writing[guildID] {
+		return false
+	}
+	p.writing[guildID] = true
+	return true
+}
+
+func (p *Plugin) release(guildID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.writing, guildID)
+}
+
+// Perms is what reading history needs where recaps are on.
+func (p *Plugin) Perms(guildID string) discord.Permissions {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg, err := p.store.Config(ctx, guildID)
+	if err != nil || !cfg.Enabled {
+		return 0
+	}
+	return discord.PermissionViewChannel | discord.PermissionReadMessageHistory
+}
+
+// Help is this plugin's page in /help.
+func (p *Plugin) Help() core.Help {
+	return core.Help{
+		Title: "Recaps",
+		Line:  "what happened here while you were away",
+		About: "`/recap show` has me read the last twelve to twenty four hours of the channels everyone can see and post what mattered: the topics, the discussions and who was in them, with the small talk left out. a busy day gets more words, a quiet one gets a line. asking again soon after shows you the last one for free. i keep nothing anybody wrote, only counts and what each recap cost, which is on every recap. `/recap opt-out` leaves your messages out of them. admins turn it on and pick channels to leave out at `/recap settings`; it runs on ai moderation's key and budget.",
+	}
+}

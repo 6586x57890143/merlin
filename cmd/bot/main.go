@@ -36,6 +36,7 @@ import (
 	"github.com/6586x57890143/merlin/internal/plugins/perf"
 	"github.com/6586x57890143/merlin/internal/plugins/ping"
 	"github.com/6586x57890143/merlin/internal/plugins/rapsheet"
+	"github.com/6586x57890143/merlin/internal/plugins/recaps"
 	"github.com/6586x57890143/merlin/internal/plugins/roles"
 	"github.com/6586x57890143/merlin/internal/plugins/rotation"
 	"github.com/6586x57890143/merlin/internal/plugins/statistics"
@@ -184,7 +185,8 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	// per guild and admin-settable; see aimod.PruneEvidence.
 	aimodStore := aimod.NewPostgresStore(db.Pool)
 	dragomanStore := dragoman.NewPostgresStore(db.Pool)
-	auditWriter.StartRetention(ctx, log, journal, aimodStore, dragomanStore)
+	recapsStore := recaps.NewPostgresStore(db.Pool)
+	auditWriter.StartRetention(ctx, log, journal, aimodStore, dragomanStore, recapsStore)
 
 	botID, err := core.SelfID(cfg.Discord.Token)
 	if err != nil {
@@ -335,6 +337,12 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 		func(guildID string) bool { return guard.Paused(guildID) || guard.DryRun(guildID) },
 		granted.MessageContent,
 	)
+	// Recaps, on aimod's key and budget, reading history on request. What an
+	// ordinary member can see is @everyone's and the member role's.
+	recapsPlugin := recaps.New(recapsStore, aimodPlugin, settingsStore,
+		func(guildID string) string { return settingsStore.GuildSettings(guildID).MemberRoleID },
+		speaker, granted.MessageContent,
+	)
 
 	registry := core.NewRegistry(deps, log)
 	registry.Register(sched)
@@ -351,6 +359,7 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	settingsStore.Recovery(adminconfigPlugin.Name())
 	registry.Register(aimodPlugin)
 	registry.Register(dragomanPlugin)
+	registry.Register(recapsPlugin)
 	registry.Register(contestPlugin)
 	registry.Register(rapsheetPlugin)
 	// Channel names come off the gateway cache, the only piece of it this
@@ -393,7 +402,7 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	// link and cygnet both read. Recomputed a little after anything that
 	// could change it, since guilds arrive in a burst at boot; cygnet's
 	// manifest waits for the first.
-	permissioned := []core.Permissioned{rotationPlugin, rolesPlugin, aimodPlugin, dragomanPlugin, contestPlugin, rapsheetPlugin, statisticsPlugin, adminconfigPlugin}
+	permissioned := []core.Permissioned{rotationPlugin, rolesPlugin, aimodPlugin, dragomanPlugin, recapsPlugin, contestPlugin, rapsheetPlugin, statisticsPlugin, adminconfigPlugin}
 	install := newInstaller(installSettle, func() {
 		var guilds []string
 		for g := range gw.Caches.Guilds() {
@@ -713,6 +722,7 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 		rolesPlugin.ForgetGuild(gd.ID)
 		aimodPlugin.ForgetGuild(gd.ID)
 		dragomanPlugin.ForgetGuild(gd.ID)
+		recapsPlugin.ForgetGuild(gd.ID)
 		contestPlugin.ForgetGuild(gd.ID)
 		rapsheetPlugin.ForgetGuild(gd.ID)
 		statisticsPlugin.ForgetGuild(gd.ID)

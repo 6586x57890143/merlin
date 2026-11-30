@@ -1,0 +1,36 @@
+# Recaps (internal/plugins/recaps). The recap is written by a model and
+# checked in code; these are the only lines of hers around it.
+#
+# recap.quiet is posted for the whole channel when nothing of substance
+# happened in the window, which is a fine thing for a server to be. It must
+# never read as a complaint about the members. recap.fresh is said privately
+# to whoever asked again soon after the last one; a link to that one is put
+# beneath it in code.
+
+recap.quiet:
+  # calm
+  - "nothing much happened. a quiet one, and that's fine"
+  - "a calm stretch. nothing big to catch up on"
+  - "all quiet. you didn't miss anything worth a recap"
+  # neutral
+  - "nothing of substance to report this time"
+  - "i read it all and there's nothing to recap"
+  # witty
+  - "i went looking for drama and found a lot of hellos"
+  - "the big news is that there is no big news"
+  # blunt
+  - "nothing happened. enjoy the peace"
+
+recap.fresh:
+  # calm
+  - "there's one from a moment ago, so here's that instead"
+  - "a recent recap already covers it. here it is"
+  - "this was recapped not long ago, here's the link"
+  # neutral
+  - "still fresh: here's the last recap"
+  - "the last recap is recent enough, so i'll point you to it"
+  # witty
+  - "i only just did this. here's the one i made earlier"
+  - "not much has changed since the last one. it's right here"
+  # blunt
+  - "already done. here"

@@ -161,6 +161,14 @@ const (
 	// one reviewable place does not stop being true when the surface is a
 	// web page.
 	KeyContestTicker Key = "contest.ticker"
+
+	// Recaps (internal/plugins/recaps). The recap itself is written by a
+	// model and checked in code; these are the lines around it. quiet is
+	// posted for everyone when nothing of substance happened, and fresh is
+	// told privately to whoever asked again soon after the last one, with a
+	// link to it built in code beside the line.
+	KeyRecapQuiet Key = "recap.quiet"
+	KeyRecapFresh Key = "recap.fresh"
 )
 
 // Register is how much personality a surface gets.
@@ -564,6 +572,17 @@ var specs = map[Key]spec{
 		required: []string{"donor", "prize"},
 		maxLen:   maxEmbedDescription,
 		fallback: "{donor} put up {prize}.",
+	},
+	KeyRecapQuiet: {
+		register: RegisterPlayful,
+		// No placeholders: the facts (window, counts, cost) are code's.
+		maxLen:   maxEmbedDescription,
+		fallback: "nothing much happened. a quiet one",
+	},
+	KeyRecapFresh: {
+		register: RegisterPlayful,
+		maxLen:   maxEmbedDescription,
+		fallback: "there's a recap from a moment ago, so here's that one",
 	},
 	KeyContestTicker: {
 		register: RegisterPlayful,
