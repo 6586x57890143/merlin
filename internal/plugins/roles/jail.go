@@ -363,6 +363,9 @@ func (p *Plugin) applyJail(ctx context.Context, guildID, jailRoleID string, t ja
 			return nil, fmt.Errorf("roles: refresh jail target: %w", err)
 		}
 		t.roles = core.IDStrings(member.RoleIDs)
+		if still, ok := ctx.Value(stillQuietKey{}).(func(userID string, held []string) bool); ok && !still(userID, t.roles) {
+			return nil, errNoLongerQuiet
+		}
 	}
 	newRoles, unmanageable := jailRoles(p.perms, guildID, jailRoleID, t.roles)
 
@@ -874,12 +877,8 @@ func (p *Plugin) releaseJailGuarded(ctx context.Context, guildID, userID string,
 	}
 	if !markerGoneIsOurs && !slices.Contains(core.IDStrings(member.RoleIDs), rec.JailRoleID) {
 		p.log.Info("roles: jail marker already gone, treating as already released", "guild", guildID, "user", userID)
-		if p.zips != nil && p.sentenceFor(guildID, rec.JailRoleID) == zipSentence {
-			// Out of a bag by somebody's hand: still a fresh start.
-			if err := p.zips.MarkUnzipped(ctx, guildID, userID, p.now()); err != nil {
-				p.log.Error("roles: zip: record unzip", "guild", guildID, "user", userID, "err", err)
-			}
-		}
+		// Out by somebody's hand: still a fresh start.
+		p.markFreshStart(ctx, guildID, userID)
 		return p.store.DeleteJail(ctx, guildID, userID)
 	}
 
@@ -958,15 +957,12 @@ func (p *Plugin) releaseJailGuarded(ctx context.Context, guildID, userID string,
 	if err := p.audit.Record(ctx, guildID, actor, "roles.release", "", fmt.Sprintf("user=%s from=%s restored=[%s]", core.MentionUser(userID), sn.name, core.MentionRoles(restore))); err != nil {
 		p.log.Error("roles: audit release failed", "guild", guildID, "user", userID, "err", err)
 	}
+	// Out of any sentence, jail, vacation or bag, is a fresh start for the
+	// zip script: each one kept them quiet, and the next rezippening must
+	// not bag them for that (script_zip.go).
+	p.markFreshStart(delCtx, guildID, userID)
 	if sn == zipSentence {
-		// Out of the bag: never on the rapsheet, never a DM (script_zip.go).
-		// Whoever let them out, it counts as a fresh start, or the next
-		// rezippening would bag them again for the quiet the bag imposed.
-		if p.zips != nil {
-			if err := p.zips.MarkUnzipped(delCtx, guildID, userID, p.now()); err != nil {
-				p.log.Error("roles: zip: record unzip", "guild", guildID, "user", userID, "err", err)
-			}
-		}
+		// Out of the bag: never on the rapsheet, never a DM.
 		return nil
 	}
 	p.publishReleased(ctx, guildID, userID, actor)

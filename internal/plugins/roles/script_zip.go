@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/6586x57890143/merlin/internal/core"
@@ -56,6 +57,25 @@ const scriptZip = "zip"
 
 // actionZip is /zip: a mod putting somebody in the bag by hand.
 const actionZip = "roles.zip"
+
+// stillQuietKey carries the rezippening's per-member re-check into
+// applyJail, run on the roles fetched under the member's claim.
+type stillQuietKey struct{}
+
+// errNoLongerQuiet is applyJail declining a member who stopped qualifying
+// between the rezippening's scan and their turn.
+var errNoLongerQuiet = errors.New("roles: no longer one to bag")
+
+// markFreshStart records that userID just left a sentence (any kind), so
+// the next rezippening doesn't bag them for the quiet it imposed.
+func (p *Plugin) markFreshStart(ctx context.Context, guildID, userID string) {
+	if p.zips == nil {
+		return
+	}
+	if err := p.zips.MarkUnzipped(ctx, guildID, userID, p.now()); err != nil {
+		p.log.Error("roles: zip: record a fresh start", "guild", guildID, "user", userID, "err", err)
+	}
+}
 
 // rezipReason is the reason the rezippening writes on its rows. With the
 // system actor and the bag's marker it is what makes a row one a member may
@@ -119,10 +139,11 @@ func (p *Plugin) nudge(guildID, userID string, channelID, messageID snowflake.ID
 		AllowedMentions:  &discord.AllowedMentions{},
 	}
 	_, err = p.ops(guildID).CreateMessage(channelID, msg)
-	if err != nil {
-		// Most likely their message is already gone (deleted by a mod or
-		// aimod), which Discord reports as an invalid form, not an unknown
-		// message: say it plainly in the channel instead.
+	if err != nil && (core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeInvalidFormBody)) || core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeUnknownMessage))) {
+		// Their message is already gone (deleted by a mod or aimod), which
+		// Discord reports as an invalid form: say it plainly instead. Only
+		// then; anything else may have been accepted, and a second send
+		// would say it twice.
 		msg.MessageReference = nil
 		_, err = p.ops(guildID).CreateMessage(channelID, msg)
 	}
@@ -208,6 +229,9 @@ type zipState struct {
 	bags map[string]zipRoles
 	// failedAt is when a guild's config read last failed (zipReadBackoff).
 	failedAt map[string]time.Time
+	// pending marks a guild whose deleted bag still holds members, for the
+	// sweep to retry (retryEmptyBag).
+	pending map[string]bool
 	// regMu guards registered on its own: Register and Seed are Postgres
 	// writes, and mu sits on the gateway's message path.
 	regMu      sync.Mutex
@@ -321,6 +345,25 @@ func (p *Plugin) zipBags(guildID string) zipRoles {
 // zipReadBackoff is how long a failed config read is not retried, so a
 // struggling database isn't asked again by every sentenceFor in between.
 const zipReadBackoff = 30 * time.Second
+
+func (z *zipState) setPending(guildID string, on bool) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if z.pending == nil {
+		z.pending = make(map[string]bool)
+	}
+	if on {
+		z.pending[guildID] = true
+	} else {
+		delete(z.pending, guildID)
+	}
+}
+
+func (z *zipState) isPending(guildID string) bool {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return z.pending[guildID]
+}
 
 func (z *zipState) recentlyFailed(guildID string, now time.Time) bool {
 	z.mu.Lock()
@@ -463,7 +506,7 @@ func (p *Plugin) syncZipCopy(ctx context.Context, guildID string, mirror bool) (
 	src := findRole(roles, cfg.SourceRoleID)
 	if cfg.SourceRoleID == "" {
 		for i := range roles {
-			if strings.EqualFold(roles[i].Name, zipDefaultRoleName) && roles[i].ID.String() != cfg.CopyRoleID {
+			if strings.EqualFold(roles[i].Name, zipDefaultRoleName) && roles[i].ID.String() != cfg.CopyRoleID && !roles[i].Managed {
 				src = &roles[i]
 				if err := p.zips.SetZipSource(ctx, guildID, src.ID.String()); err != nil {
 					return "", err
@@ -620,15 +663,30 @@ func (p *Plugin) zipRoleDeleted(guildID, roleID string) {
 		}
 		left, err := p.emptyBag(ctx, guildID, roleID)
 		if err != nil || left > 0 {
-			p.log.Error("roles: zip: empty the deleted bag", "guild", guildID, "left", left, "err", err)
+			// The sweep tries again each minute until it is empty.
+			p.log.Error("roles: zip: empty the deleted bag, will retry", "guild", guildID, "left", left, "err", err)
+			p.zip.setPending(guildID, true)
 			return
 		}
+		p.zip.setPending(guildID, false)
 		if err := p.zips.SetZipCopy(ctx, guildID, ""); err != nil {
 			p.log.Error("roles: zip: forget the deleted bag", "guild", guildID, "err", err)
 			return
 		}
 		p.zip.set(guildID, zipRoles{})
 	}()
+}
+
+// retryEmptyBag is the sweep's turn at a deleted bag that still held
+// members (zipRoleDeleted), whatever the switch says. Nothing to do
+// otherwise, and no query unless one is pending.
+func (p *Plugin) retryEmptyBag(guildID string) {
+	if p.zips == nil || !p.zip.isPending(guildID) {
+		return
+	}
+	if id := p.zipCopy(guildID); id != "" {
+		p.zipRoleDeleted(guildID, id)
+	}
 }
 
 // emptyBag lets everyone recorded in bagID, a bag that no longer exists,
@@ -767,20 +825,37 @@ func (p *Plugin) rezip(ctx context.Context, guildID string) error {
 			p.log.Error("roles: zip: mirror before rezippening", "guild", guildID, "err", err)
 		}
 	}
-	capped := len(quiet) > maxZipPerRun
-	if capped {
-		quiet = quiet[:maxZipPerRun]
-	}
-	// The voice kick is skipped for these: see quietStrip.
+	// The voice kick is skipped for these (see quietStrip), and each member
+	// is checked again on the roles fetched under their claim: the run takes
+	// minutes, and somebody made staff, or who lost the access role, in the
+	// meantime must not be bagged on the scan's word.
 	ctx = context.WithValue(ctx, quietStripKey{}, true)
+	ctx = context.WithValue(ctx, stillQuietKey{}, func(userID string, held []string) bool {
+		return slices.Contains(held, access) && !skip(userID, held) && p.perms.CanModerate(guildID, nil, userID, held) == nil
+	})
 	var zipped []string
-	failed := 0
+	failed, capped := 0, false
+bagging:
 	for _, t := range quiet {
 		if ctx.Err() != nil {
 			break
 		}
+		// The cap counts member edits spent, not members looked at: one
+		// already serving something costs none and takes no slot.
+		if len(zipped)+failed >= maxZipPerRun {
+			capped = true
+			break
+		}
 		if _, err := p.applyJail(ctx, guildID, copyID, t, foreverSentence, core.ActorSystem, rezipReason); err != nil {
-			if !errors.Is(err, ErrAlreadyJailed) && !errors.Is(err, errReleaseInProgress) {
+			switch {
+			case errors.Is(err, ErrAlreadyJailed), errors.Is(err, errReleaseInProgress), errors.Is(err, errNoLongerQuiet):
+			case core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeUnknownRole)):
+				// The bag went away mid-run: every edit after this would fail
+				// the same way. Stop; the next sync deals with the deleted bag.
+				p.log.Error("roles: zip: the bag vanished mid-run", "guild", guildID)
+				failed++
+				break bagging
+			default:
 				p.log.Error("roles: zip: bag member", "guild", guildID, "user", t.userID, "err", err)
 				failed++
 			}

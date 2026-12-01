@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/6586x57890143/merlin/internal/core"
@@ -1418,7 +1419,7 @@ type refusingReplies struct{ *fakeOps }
 
 func (r refusingReplies) CreateMessage(channelID snowflake.ID, m discord.MessageCreate) (*discord.Message, error) {
 	if m.MessageReference != nil {
-		return nil, errors.New("50035: message_reference: Unknown message")
+		return nil, &rest.Error{Code: rest.JSONErrorCodeInvalidFormBody, Message: "message_reference: Unknown message"}
 	}
 	return r.fakeOps.CreateMessage(channelID, m)
 }
@@ -1437,5 +1438,112 @@ func TestNudgeFallsBackToAPlainMessage(t *testing.T) {
 	defer ops.mu.Unlock()
 	if len(ops.dmSends) != 1 || ops.dmSends[0].data.MessageReference != nil {
 		t.Fatalf("expected one plain message, got %+v", ops.dmSends)
+	}
+}
+
+// TestAnyReleaseIsAFreshStartForTheRezippening: a jail kept them quiet
+// too, so leaving it counts.
+func TestAnyReleaseIsAFreshStartForTheRezippening(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.roles[zg] = append(ops.roles[zg], &frole{ID: "7000990", Name: "birdjailed"})
+	ops.setMemberJoined(zg, "7000140", []string{"7000990"}, longAgo())
+	_ = store.InsertJail(context.Background(), JailRecord{GuildID: zg, UserID: "7000140", JailRoleID: "7000990", SnapshotRoleIDs: []string{human}})
+	rec, _, _ := store.GetJail(context.Background(), zg, "7000140")
+	if err := p.releaseJail(context.Background(), zg, "7000140", rec, "7000101"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := zs.UnzippedSince(context.Background(), zg, rezipNow.Add(-time.Minute)); !got["7000140"] {
+		t.Fatal("leaving a jail should count for the rezippening")
+	}
+}
+
+// TestRezipRechecksUnderTheClaim: somebody who stopped qualifying after
+// the scan isn't bagged on its word.
+func TestRezipRechecksUnderTheClaim(t *testing.T) {
+	p, ops, store, _, _, _, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	ctx := context.WithValue(context.Background(), stillQuietKey{}, func(string, []string) bool { return false })
+	if _, err := p.applyJail(ctx, zg, ziploc, jailTarget{userID: "7000140", roles: []string{human}}, foreverSentence, core.ActorSystem, rezipReason); !errors.Is(err, errNoLongerQuiet) {
+		t.Fatalf("expected a decline, got %v", err)
+	}
+	if _, ok, _ := store.GetJail(context.Background(), zg, "7000140"); ok {
+		t.Fatal("nothing should be recorded")
+	}
+}
+
+// TestCapCountsEditsNotLooks: members already serving something cost no
+// edit and take no slot.
+func TestCapCountsEditsNotLooks(t *testing.T) {
+	p, ops, store, _, _, _, _, _ := zipFixture(t)
+	for i := range 10 { // lowest IDs, so first in the scan
+		id := strconv.Itoa(7050000 + i)
+		ops.setMemberJoined(zg, id, []string{human}, longAgo())
+		_ = store.InsertJail(context.Background(), JailRecord{GuildID: zg, UserID: id, JailRoleID: "7000999"})
+	}
+	for i := range maxZipPerRun {
+		ops.setMemberJoined(zg, strconv.Itoa(7100000+i), []string{human}, longAgo())
+	}
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for i := range maxZipPerRun {
+		if _, ok, _ := store.GetJail(context.Background(), zg, strconv.Itoa(7100000+i)); ok {
+			n++
+		}
+	}
+	if n != maxZipPerRun {
+		t.Fatalf("bagged %d of %d", n, maxZipPerRun)
+	}
+}
+
+// TestNudgeDoesNotRepeatOnOtherErrors: a failure that may have landed is
+// not sent a second time.
+func TestNudgeDoesNotRepeatOnOtherErrors(t *testing.T) {
+	p, ops, _, _, _, _, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	p.ops = func(string) DiscordMemberOps { return countingSends{ops, &calls} }
+	p.nudge(zg, "7000140", core.ID(zipRoom), 9000001)
+	if calls != 1 {
+		t.Fatalf("sent %d times", calls)
+	}
+}
+
+type countingSends struct {
+	*fakeOps
+	n *int
+}
+
+func (c countingSends) CreateMessage(snowflake.ID, discord.MessageCreate) (*discord.Message, error) {
+	*c.n++
+	return nil, &rest.Error{Message: "500"}
+}
+
+// TestSweepFinishesEmptyingADeletedBag: members a hiccup kept in a
+// deleted bag are let out by the sweep once it passes.
+func TestSweepFinishesEmptyingADeletedBag(t *testing.T) {
+	p, ops, store, _, _, zs, _, _ := zipFixture(t)
+	ops.setMemberJoined(zg, "7000140", []string{human}, longAgo())
+	if err := p.rezip(context.Background(), zg); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := zs.ZipConfig(context.Background(), zg)
+	ops.deleteRole(zg, cfg.CopyRoleID)
+	ops.setMemberJoined(zg, "7000140", nil, longAgo())
+	ops.memberEditErr = errors.New("discord 500")
+	p.zipRoleDeleted(zg, cfg.CopyRoleID)
+	waitFor(t, func() bool { return p.zip.isPending(zg) })
+	ops.memberEditErr = nil
+	p.retryEmptyBag(zg)
+	waitFor(t, func() bool {
+		_, ok, _ := store.GetJail(context.Background(), zg, "7000140")
+		return !ok
+	})
+	if p.zip.isPending(zg) {
+		waitFor(t, func() bool { return !p.zip.isPending(zg) })
 	}
 }

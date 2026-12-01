@@ -405,12 +405,12 @@ func (s *pgStore) activity(ctx context.Context, unit, guildID, channelID string,
 	rows, err := s.pool.Query(ctx, `
 		SELECT day, COALESCE(m.n, 0), COALESCE(v.secs, 0)
 		FROM (
-			SELECT date_trunc('`+unit+`', hour) AS day, SUM(messages)::bigint AS n FROM stats_hourly
+			SELECT date_trunc('`+unit+`', hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS day, SUM(messages)::bigint AS n FROM stats_hourly
 			WHERE guild_id = $1 AND hour >= $2 AND hour < $3 AND ($4::text = '' OR channel_id = $4::text)
 			GROUP BY day
 		) m
 		FULL OUTER JOIN (
-			SELECT date_trunc('`+unit+`', hour) AS day, SUM(seconds)::bigint AS secs FROM stats_voice_hourly
+			SELECT date_trunc('`+unit+`', hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS day, SUM(seconds)::bigint AS secs FROM stats_voice_hourly
 			WHERE guild_id = $1 AND hour >= $2 AND hour < $3 AND ($4::text = '' OR channel_id = $4::text)
 			GROUP BY day
 		) v USING (day)
