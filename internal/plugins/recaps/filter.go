@@ -135,7 +135,8 @@ func worth(m message, ws []string) bool {
 		// and nobody took it up.
 		return false
 	case onlyFiller(ws):
-		return false
+		// "yes" to a question is the answer; alone it is noise.
+		return m.replyTo != ""
 	case len(ws) < 3 && m.replyTo == "" && m.attachments == 0:
 		return false
 	}

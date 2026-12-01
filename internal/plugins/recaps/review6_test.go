@@ -28,7 +28,7 @@ func TestSeeingNothingIsNotQuiet(t *testing.T) {
 }
 
 func TestBareLinksAreStripped(t *testing.T) {
-	got := tidy("join discord.gg/raid or www.x.example and see example.com/x, ask discord.com", packedFor(), 200)
+	got := tidy("join discord.gg/raid or www.x.example and see example.com/x, ask discord.com", packedFor(), everyone, 200)
 	if got != "join or and see ask discord.com" {
 		t.Fatalf("%q", got)
 	}
@@ -47,7 +47,7 @@ func TestAnOptedOutAnswerCountsForNothing(t *testing.T) {
 // Markdown from the model is shown as typed, never formatted.
 func TestMarkdownIsEscaped(t *testing.T) {
 	want := `the \*patch\* \|\|secret\|\| ` + "\\`x\\` <@11>"
-	if got := tidy("the *patch* ||secret|| `x` {u1}", packedFor(), 200); got != want {
+	if got := tidy("the *patch* ||secret|| `x` {u1}", packedFor(), everyone, 200); got != want {
 		t.Fatalf("%q", got)
 	}
 }

@@ -55,6 +55,11 @@ type message struct {
 	text                            string
 	reactions, attachments          int
 	replyTo                         string
+	// replyAuthorID, replyAuthor and replyText are who the message answers
+	// and what they said, from Discord's copy of the reply's target: the
+	// target is often not among what is sent, and without it a model can only
+	// guess who "you" is.
+	replyAuthorID, replyAuthor, replyText string
 	// mentions are the people it mentions, by ID, with their names.
 	mentions map[string]string
 	// replies is how many messages in the read answer this one.
@@ -410,6 +415,10 @@ func toMessage(m discord.Message) message {
 	}
 	if m.MessageReference != nil && m.MessageReference.MessageID != nil && m.Type == discord.MessageTypeReply {
 		out.replyTo = m.MessageReference.MessageID.String()
+		// Only a person's words are ever read, as below.
+		if t := m.ReferencedMessage; t != nil && !t.Author.Bot && !t.Author.System && t.WebhookID == nil && t.Author.ID != 0 {
+			out.replyAuthorID, out.replyAuthor, out.replyText = t.Author.ID.String(), t.Author.EffectiveName(), t.Content
+		}
 	}
 	// What isn't a person speaking, or can't be told from one, is never read.
 	if m.Author.Bot || m.Author.System || m.WebhookID != nil || m.Author.ID == 0 ||

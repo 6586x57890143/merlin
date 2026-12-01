@@ -113,8 +113,15 @@ func TestTheWindowAndTierFollowWhatHappened(t *testing.T) {
 		t.Fatalf("one person talking to themselves is %s", p.tier.name)
 	}
 	for n, want := range map[int]string{0: "quiet", 1: "light", 3: "light", 4: "normal", 8: "normal", 9: "busy"} {
-		if got := tierFor(n).name; got != want {
+		if got := tierFor(n, 20).name; got != want {
 			t.Errorf("tierFor(%d) = %s, want %s", n, got, want)
+		}
+	}
+	// One channel busy all day is one conversation by the clock, and a busy
+	// day: in production it was "light", and the model saw 80 of 1,200.
+	for kept, want := range map[int]string{0: "light", 101: "normal", 401: "busy"} {
+		if got := tierFor(1, kept).name; got != want {
+			t.Errorf("tierFor(1, %d) = %s, want %s", kept, got, want)
 		}
 	}
 }
@@ -174,6 +181,8 @@ func packedFor() packed {
 	return packed{
 		users: map[string]string{"u1": "11", "u2": "12"},
 		refs:  map[string]message{"m1": {id: "21", channelID: general}, "m2": {id: "22", channelID: art}},
+		// u1 wrote m1, and u2 m2.
+		grounds: map[string][]string{"m1": {"11"}, "m2": {"12"}},
 	}
 }
 
@@ -189,7 +198,7 @@ func TestParseDropsWhatWasMadeUp(t *testing.T) {
 		map[string]any{"title": "kept", "body": "{u1} and {u7} talked (m1, m2) about [a link](https://x.y) and @everyone <@999> <:pog:5> http://evil.example/x", "refs": []string{"m2", "{m1}", "m9", "m2"}},
 		map[string]any{"title": "no refs", "body": "made up", "refs": []string{"m9"}},
 		map[string]any{"title": "", "body": "no title", "refs": []string{"m1"}},
-		map[string]any{"title": "the m4 rifle", "body": "u2 liked it", "refs": []string{"m1"}},
+		map[string]any{"title": "the m4 rifle", "body": "u1 liked it, u2 did not", "refs": []string{"m1"}},
 	)
 	r, err := parse(text, pk, 10)
 	if err != nil {
@@ -205,7 +214,9 @@ func TestParseDropsWhatWasMadeUp(t *testing.T) {
 	if len(h.links) != 2 || h.links[0].id != "22" || h.links[1].id != "21" {
 		t.Errorf("links %+v", h.links)
 	}
-	if r.highlights[1].title != "the m4 rifle" || r.highlights[1].body != "liked it" {
+	// Bare, a person is still named, where the refs show them; u2 wrote
+	// none of them, so is not tied to it.
+	if r.highlights[1].title != "the m4 rifle" || r.highlights[1].body != "<@11> liked it, someone did not" {
 		t.Errorf("%+v", r.highlights[1])
 	}
 	if r, _ := parse(text, pk, 1); len(r.highlights) != 1 {
@@ -220,7 +231,7 @@ func TestParseDropsWhatWasMadeUp(t *testing.T) {
 }
 
 func TestTidyClipsAndStraightens(t *testing.T) {
-	got := tidy("a \u201cquote\u201d \u2014 then\u2026 "+strings.Repeat("x", 200), packedFor(), 40)
+	got := tidy("a \u201cquote\u201d \u2014 then\u2026 "+strings.Repeat("x", 200), packedFor(), everyone, 40)
 	if !strings.HasPrefix(got, `a "quote", then... x`) || len([]rune(got)) > 40 || !strings.HasSuffix(got, "...") {
 		t.Fatalf("%q", got)
 	}
@@ -389,7 +400,7 @@ func TestCountAndDollars(t *testing.T) {
 }
 
 // A busy recap stays inside Discord's limit by whole highlights, each with
-// its links.
+// its jump link.
 func TestALongRecapKeepsWholeHighlights(t *testing.T) {
 	r := newRig(t)
 	o := outcome{plan: plan{window: longWindow, tier: busy}, recap: recap{headline: "a lot happened"}}
@@ -400,7 +411,7 @@ func TestALongRecapKeepsWholeHighlights(t *testing.T) {
 		})
 	}
 	e := r.p.embed(t.Context(), guild, o)
-	if len(e.Description) > descriptionRoom || !strings.HasSuffix(e.Description, "/300/22)") || strings.Contains(e.Description, "truncated") {
+	if len(e.Description) > descriptionRoom || !strings.HasSuffix(e.Description, "/300/21)") || strings.Contains(e.Description, "truncated") {
 		t.Fatalf("%d chars, ends %q", len(e.Description), e.Description[len(e.Description)-40:])
 	}
 	if !strings.Contains(e.Footer.Text, "busy") {
@@ -428,7 +439,7 @@ func TestPackSendsNoIDs(t *testing.T) {
 }
 
 func TestTidyDropsEmoji(t *testing.T) {
-	if got := tidy("patch day \U0001F525\U0001F525 ❤️ done", packedFor(), 100); got != "patch day done" {
+	if got := tidy("patch day \U0001F525\U0001F525 ❤️ done", packedFor(), everyone, 100); got != "patch day done" {
 		t.Fatalf("%q", got)
 	}
 }
@@ -446,3 +457,6 @@ func TestRepeatsTheRoomTookUpStay(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// everyone lets any listed person be named, for tests about other things.
+var everyone = map[string]bool{"11": true, "12": true}
