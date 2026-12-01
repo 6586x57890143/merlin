@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/disgoorg/disgo/rest"
+
 	"github.com/6586x57890143/merlin/internal/core"
 )
 
@@ -50,6 +52,14 @@ func (p *Plugin) ReleaseAutomatic(ctx context.Context, guildID, userID, reason s
 	if !ok {
 		return nil
 	}
+	if p.zipBags(guildID).unknown {
+		return errZipUnknown
+	}
+	if p.sentenceFor(guildID, rec.JailRoleID) == zipSentence {
+		// Never an automatic caller's to end: a mod's /zip is the mod's, and
+		// a rezippening bag the member's own (/unzip).
+		return nil
+	}
 	p.log.Info("roles: automatic release", "guild", guildID, "user", userID, "reason", reason)
 	if err := p.releaseJail(ctx, guildID, userID, rec, core.ActorSystem); err != nil && !errors.Is(err, errReleaseInProgress) {
 		return err
@@ -57,7 +67,94 @@ func (p *Plugin) ReleaseAutomatic(ctx context.Context, guildID, userID, reason s
 	return nil
 }
 
+// zipRetryWait is how long an automatic jail waits for an /unzip in
+// progress on the same member before trying again, and zipRetries how many
+// times. A var so tests need not wait.
+var zipRetryWait = 500 * time.Millisecond
+
+const zipRetries = 5
+
 func (p *Plugin) JailAutomatic(ctx context.Context, guildID, userID string, duration time.Duration, reason string, targetConsented bool) error {
+	return p.jailAutomatic(ctx, guildID, userID, duration, reason, targetConsented, zipRetries)
+}
+
+// errZipUnknown is an automatic jail or release refusing to guess while the
+// zip script's config can't be read: a zip would read as a jail.
+var errZipUnknown = errors.New("roles: the zip script's state can't be read right now; try again")
+
+// errHandZipped is JailAutomatic declining a member a mod bagged by hand.
+var errHandZipped = errors.New("roles: a mod's /zip holds this member; nothing automatic is added")
+
+// errNoLongerZipped is sentenceFromZip finding, under the claim, that the
+// row stopped being a zip after the caller looked.
+var errNoLongerZipped = errors.New("roles: no longer zipped")
+
+// sentenceFromZip starts a sentence on marker for somebody in the zip
+// script's bag, under the member claim: it re-reads the row and refuses
+// unless it is still a zip (a jail that landed in the meantime is never
+// shortened or re-attributed), moves the row and strips to the new marker,
+// and restamps who, why and when, since a jail from the bag is a first
+// sentence and not the bag's "merlin, rezippening, last Monday".
+//
+// onlyRezip refuses a mod's /zip as well (errNoLongerZipped): an automatic
+// caller may not turn a mod's indefinite bag into a sentence that ends.
+func (p *Plugin) sentenceFromZip(ctx context.Context, guildID, userID, marker string, releaseAt *time.Time, actor, reason string, onlyRezip bool) error {
+	key := jailKey(guildID, userID)
+	if !p.claim(key) {
+		return errReleaseInProgress
+	}
+	defer p.unclaim(key)
+	from, ok, err := p.store.GetJail(ctx, guildID, userID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotJailed
+	}
+	if p.sentenceFor(guildID, from.JailRoleID) != zipSentence || (onlyRezip && !p.selfUnzippable(guildID, from)) {
+		return errNoLongerZipped
+	}
+	t := jailTarget{userID: userID}
+	member, err := p.ops(guildID).GetMember(core.ID(guildID), core.ID(userID))
+	switch {
+	case err == nil:
+		t.roles = core.IDStrings(member.RoleIDs)
+	case core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeUnknownMember)):
+		t.absent = true
+	default:
+		return err
+	}
+	if err := p.transferJailClaimed(ctx, guildID, t, from, marker, releaseAt); err != nil {
+		return err
+	}
+	if err := p.store.RestampJail(ctx, guildID, userID, actor, reason, p.now()); err != nil {
+		p.log.Error("roles: restamp a sentence from the bag", "guild", guildID, "user", userID, "err", err)
+	}
+	return nil
+}
+
+// retryAutomatic waits out a release in progress on the member (most
+// likely their own /unzip) and tries the automatic jail again, so the
+// sanction lands once they are out rather than being lost; err once the
+// retries are spent.
+func (p *Plugin) retryAutomatic(ctx context.Context, guildID, userID string, duration time.Duration, reason string, targetConsented bool, retries int, err error) error {
+	if retries <= 0 {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(zipRetryWait):
+	}
+	return p.jailAutomatic(ctx, guildID, userID, duration, reason, targetConsented, retries-1)
+}
+
+func (p *Plugin) jailAutomatic(ctx context.Context, guildID, userID string, duration time.Duration, reason string, targetConsented bool, retries int) error {
+	if p.zipBags(guildID).unknown {
+		// A zip would read as an indefinite jail and the sanction be dropped
+		// as "nothing to add" while reported as landed.
+		return errZipUnknown
+	}
 	if duration <= 0 {
 		return errors.New("roles: automatic jail needs a positive duration")
 	}
@@ -90,6 +187,9 @@ func (p *Plugin) JailAutomatic(ctx context.Context, guildID, userID string, dura
 	}
 
 	_, err = p.applyJail(ctx, guildID, jailRoleID, jailTarget{userID: userID, roles: core.IDStrings(member.RoleIDs)}, duration, core.ActorSystem, reason)
+	if errors.Is(err, errReleaseInProgress) {
+		return p.retryAutomatic(ctx, guildID, userID, duration, reason, targetConsented, retries, err)
+	}
 	if !errors.Is(err, ErrAlreadyJailed) {
 		return err
 	}
@@ -106,6 +206,30 @@ func (p *Plugin) JailAutomatic(ctx context.Context, guildID, userID string, dura
 		// Released in the gap between the insert losing its race and this
 		// read. Nothing to extend, and re-jailing here would race the same
 		// way again; the next offence will jail them cleanly.
+		return nil
+	}
+	if p.sentenceFor(guildID, rec.JailRoleID) == zipSentence && !p.selfUnzippable(guildID, rec) {
+		// A mod's /zip: indefinite, and the mod's to end. A timed jail from
+		// it would hand every role back when it ran out. Said as an error,
+		// so the caller doesn't record a jail that never landed.
+		return errHandZipped
+	}
+	if p.sentenceFor(guildID, rec.JailRoleID) == zipSentence {
+		// Zipped, which is not a sentence: this is the first one, from the
+		// bag (script_zip.go). A zip is indefinite, so the check below would
+		// otherwise leave them in it with nothing done.
+		at := p.now().Add(duration)
+		if err := p.sentenceFromZip(ctx, guildID, userID, jailRoleID, &at, core.ActorSystem, reason, true); err != nil {
+			// /unzip is letting them out this moment (claim held, or the row
+			// just went), or a mod's jail landed first (no longer a zip).
+			// Either way the next pass sees what is there now: an ordinary
+			// first jail, or a jail to extend, never one to shorten.
+			if errors.Is(err, errReleaseInProgress) || errors.Is(err, ErrNotJailed) || errors.Is(err, errNoLongerZipped) {
+				return p.retryAutomatic(ctx, guildID, userID, duration, reason, targetConsented, retries, err)
+			}
+			return err
+		}
+		p.publishJailed(ctx, guildID, userID, core.ActorSystem, reason, duration, &at)
 		return nil
 	}
 	if rec.ReleaseAt == nil {

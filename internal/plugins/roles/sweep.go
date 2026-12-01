@@ -33,6 +33,7 @@ func (p *Plugin) makeSweepJob(guildID string) func(ctx context.Context) error {
 // failure is logged and doesn't abort the rest of the sweep, mirroring
 // rotation.sweep's "one bad row doesn't block the others" policy.
 func (p *Plugin) sweep(ctx context.Context, guildID string) error {
+	p.retryEmptyBag(guildID)
 	// Release and revoke both untrack their row as part of doing the work, so
 	// letting them run under dry-run would forget the jails and grants the
 	// real sweep still owes. Skipping wholesale keeps a rehearsing guild's

@@ -363,6 +363,9 @@ func (p *Plugin) applyJail(ctx context.Context, guildID, jailRoleID string, t ja
 			return nil, fmt.Errorf("roles: refresh jail target: %w", err)
 		}
 		t.roles = core.IDStrings(member.RoleIDs)
+		if still, ok := ctx.Value(stillQuietKey{}).(func(userID string, held []string) bool); ok && !still(userID, t.roles) {
+			return nil, errNoLongerQuiet
+		}
 	}
 	newRoles, unmanageable := jailRoles(p.perms, guildID, jailRoleID, t.roles)
 
@@ -382,7 +385,11 @@ func (p *Plugin) applyJail(ctx context.Context, guildID, jailRoleID string, t ja
 	}
 
 	if !t.absent {
-		if _, err := p.stripToJailRoles(guildID, userID, newRoles); err != nil {
+		strip := p.stripToJailRoles
+		if quietStrip(ctx) {
+			strip = p.stripRolesOnly
+		}
+		if _, err := strip(guildID, userID, newRoles); err != nil {
 			if definitiveWriteRefusal(err) {
 				writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stateWriteTimeout)
 				defer cancel()
@@ -402,11 +409,7 @@ func (p *Plugin) applyJail(ctx context.Context, guildID, jailRoleID string, t ja
 	if releaseAt != nil {
 		p.armJailRelease(guildID, userID, *releaseAt)
 	}
-	if p.sentenceFor(guildID, jailRoleID) == vacationSentence {
-		p.publishVacation(ctx, guildID, userID, actor, reason, duration)
-	} else {
-		p.publishJailed(ctx, guildID, userID, actor, reason, duration, releaseAt)
-	}
+	p.publishSentence(ctx, guildID, jailRoleID, userID, actor, reason, duration, releaseAt)
 	return unmanageable, nil
 }
 
@@ -421,6 +424,31 @@ func (p *Plugin) applyJail(ctx context.Context, guildID, jailRoleID string, t ja
 // A jail is this one role edit and nothing else. There used to be a
 // member-level deny on every "at risk" channel too, against a role the
 // guild's Onboarding flow handed back; that is gone (jailMemberShape).
+// quietStripKey marks a context whose jails skip the voice kick: only the
+// weekly rezippening sets it (script_zip.go), whose members weren't in
+// voice all window, and for whom the kick would be a second member edit
+// each against the guild's hourly budget. Every other path kicks.
+type quietStripKey struct{}
+
+func quietStrip(ctx context.Context) bool {
+	on, _ := ctx.Value(quietStripKey{}).(bool)
+	return on
+}
+
+// stripRolesOnly is stripToJailRoles without the voice kick.
+func (p *Plugin) stripRolesOnly(guildID, userID string, newRoles []string) (*discord.Member, error) {
+	roles := core.IDs(newRoles)
+	m, err := p.ops(guildID).UpdateMember(core.ID(guildID), core.ID(userID), discord.MemberUpdate{Roles: &roles})
+	if err != nil {
+		if core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeUnknownRole)) {
+			p.forgetJailRole(guildID)
+			p.forgetVacationRole(guildID)
+		}
+		return nil, err
+	}
+	return m, nil
+}
+
 func (p *Plugin) stripToJailRoles(guildID, userID string, newRoles []string) (*discord.Member, error) {
 	roles := core.IDs(newRoles)
 	m, err := p.ops(guildID).UpdateMember(core.ID(guildID), core.ID(userID), discord.MemberUpdate{Roles: &roles})
@@ -551,7 +579,11 @@ func rejoinedSinceJail(member *discord.Member, rec JailRecord) bool {
 // HandleMemberJoin. This remains the backstop, and the sole mechanism for a
 // deployment that has turned the intent off.
 func (p *Plugin) reapplyEvadedJails(ctx context.Context, guildID string) error {
-	active, err := p.store.ActiveJails(ctx, guildID, p.now())
+	// Zips are left out: being bagged is no sentence to escape, and the
+	// bag's rows would push real jails past the bound. A rejoining zipped
+	// member is still re-bagged by HandleMemberJoin.
+	bags := p.zipBags(guildID)
+	active, err := p.store.ActiveJails(ctx, guildID, p.now(), bags.copy)
 	if err != nil {
 		return fmt.Errorf("roles sweep: query active jails: %w", err)
 	}
@@ -745,7 +777,9 @@ func (p *Plugin) handleRelease(ctx context.Context, ix *core.Ix) {
 	// Only the manual command path announces publicly: it has an invoking
 	// channel to post into. Automatic release from the sweep does not, and
 	// stays DM-only (notifyReleased, inside releaseJail).
-	p.announceRelease(ctx, ix.GuildID, ix.ChannelID, []string{userID}, sn)
+	if sn != zipSentence {
+		p.announceRelease(ctx, ix.GuildID, ix.ChannelID, []string{userID}, sn)
+	}
 	if err := ix.FollowUpOK("Member released", fmt.Sprintf("<@%s> has been released from %s and their prior roles restored.", userID, sn.name)); err != nil {
 		p.log.Error("roles: release follow-up failed", "guild", ix.GuildID, "err", err)
 	}
@@ -770,6 +804,17 @@ func (p *Plugin) releaseJail(ctx context.Context, guildID, userID string, rec Ja
 }
 
 func (p *Plugin) releaseJailChecked(ctx context.Context, guildID, userID string, rec JailRecord, actor string, dueOnly bool) error {
+	return p.releaseJailGuarded(ctx, guildID, userID, rec, actor, dueOnly, nil)
+}
+
+// releaseGuard decides, under the member claim and against the row and
+// roles as they are now, whether a release may go ahead, and whether it
+// may go ahead with the marker already gone (which otherwise reads as a mod
+// having let them out by hand). /unzip uses it (script_zip.go): a check
+// made before the claim can be overtaken by a jail landing on the same row.
+type releaseGuard func(rec JailRecord, member *discord.Member) (markerGoneIsOurs bool, err error)
+
+func (p *Plugin) releaseJailGuarded(ctx context.Context, guildID, userID string, rec JailRecord, actor string, dueOnly bool, guard releaseGuard) error {
 	// The timer and the sweep can both arrive at a row that has just come
 	// due; the second one finds it claimed and leaves it to the first.
 	key := jailKey(guildID, userID)
@@ -785,9 +830,24 @@ func (p *Plugin) releaseJailChecked(ctx context.Context, guildID, userID string,
 		return err
 	}
 	if !exists {
+		if guard != nil {
+			// Somebody else let them out first; nothing was opened here.
+			return ErrNotJailed
+		}
 		return nil
 	}
 	rec = current
+	if guard == nil && p.sentenceFor(guildID, rec.JailRoleID) == zipSentence {
+		// A zip whose bag is missing may be merlin's gap (the bag deleted, or
+		// a rejoin), not a mod letting them out by hand: a mod's
+		// /roles release then restores rather than drops the only snapshot.
+		guard = func(now JailRecord, member *discord.Member) (bool, error) {
+			if slices.Contains(core.IDStrings(member.RoleIDs), now.JailRoleID) {
+				return false, nil // wearing the bag: nothing to decide
+			}
+			return p.zipGap(guildID, now, member)
+		}
+	}
 	if dueOnly && (rec.ReleaseAt == nil || rec.ReleaseAt.After(p.now())) {
 		return nil
 	}
@@ -809,8 +869,16 @@ func (p *Plugin) releaseJailChecked(ctx context.Context, guildID, userID string,
 		return fmt.Errorf("roles: fetch member %s for release: %w", userID, err)
 	}
 
-	if !slices.Contains(core.IDStrings(member.RoleIDs), rec.JailRoleID) {
+	markerGoneIsOurs := false
+	if guard != nil {
+		if markerGoneIsOurs, err = guard(rec, member); err != nil {
+			return err
+		}
+	}
+	if !markerGoneIsOurs && !slices.Contains(core.IDStrings(member.RoleIDs), rec.JailRoleID) {
 		p.log.Info("roles: jail marker already gone, treating as already released", "guild", guildID, "user", userID)
+		// Out by somebody's hand: still a fresh start.
+		p.markFreshStart(ctx, guildID, userID)
 		return p.store.DeleteJail(ctx, guildID, userID)
 	}
 
@@ -888,6 +956,14 @@ func (p *Plugin) releaseJailChecked(ctx context.Context, guildID, userID string,
 	sn := p.sentenceFor(guildID, rec.JailRoleID)
 	if err := p.audit.Record(ctx, guildID, actor, "roles.release", "", fmt.Sprintf("user=%s from=%s restored=[%s]", core.MentionUser(userID), sn.name, core.MentionRoles(restore))); err != nil {
 		p.log.Error("roles: audit release failed", "guild", guildID, "user", userID, "err", err)
+	}
+	// Out of any sentence, jail, vacation or bag, is a fresh start for the
+	// zip script: each one kept them quiet, and the next rezippening must
+	// not bag them for that (script_zip.go).
+	p.markFreshStart(delCtx, guildID, userID)
+	if sn == zipSentence {
+		// Out of the bag: never on the rapsheet, never a DM.
+		return nil
 	}
 	p.publishReleased(ctx, guildID, userID, actor)
 

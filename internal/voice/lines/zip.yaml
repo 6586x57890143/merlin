@@ -1,0 +1,117 @@
+# The zip script (internal/plugins/roles/script_zip.go). Members who went
+# quiet for a while are put in a ziploc bag at the weekly rezippening and
+# let themselves out with /unzip. Nobody here did anything wrong: being
+# zipped is a server joke about being away, never a sanction, so these
+# lines tease about the bag and never about the person.
+#
+# zip.unzipped is said privately to whoever just let themselves out.
+# zip.not_zipped is said privately to whoever ran /unzip without being in
+# merlin's bag (a bag staff closed by hand is not hers to open).
+# zip.countdown is the public caption under the countdown; {when} is a live
+# Discord timestamp, so it reads as "in 3 days" and keeps counting.
+
+zip.unzipped:
+  # calm
+  - "you're out of the bag. your roles are back where you left them"
+  - "welcome back. everything you had is yours again"
+  - "unzipped. good to see you around"
+  # neutral
+  - "out of the bag, roles restored"
+  - "you're unzipped and everything's back"
+  # witty
+  - "fresh out of the bag and not even a little stale"
+  - "the seal is broken. you're free"
+  # blunt
+  - "unzipped. go say hi"
+
+zip.not_zipped:
+  # calm
+  - "you're not in a bag i can open, so there's nothing to undo"
+  - "i don't have you in one of my bags"
+  - "there's no bag of mine around you right now"
+  # neutral
+  - "you're not zipped by me, so there's nothing to unzip"
+  - "nothing to open: you're not in my bag"
+  # witty
+  - "i checked every bag. you're not in any of mine"
+  - "you can't unzip what isn't zipped"
+  # blunt
+  - "not zipped. nothing to do"
+
+zip.countdown:
+  # calm
+  - "the next rezippening is {when}"
+  - "next rezippening: {when}. say something before then and you stay out"
+  - "the bags come out again {when}"
+  # neutral
+  - "rezippening {when}"
+  - "the weekly rezippening runs {when}"
+  # witty
+  - "the bags are hungry. they feed {when}"
+  - "the zipper closes {when}. speak now"
+  # blunt
+  - "rezippening {when}. be active or be bagged"
+
+# Said privately to whoever ran /rezippening where the script is off.
+zip.off:
+  # calm
+  - "there's no rezippening in this server"
+  - "nobody gets bagged here, so there's nothing to count down to"
+  - "this server doesn't do the rezippening"
+  # neutral
+  - "the rezippening isn't on in this server"
+  - "no rezippening is scheduled here"
+  # witty
+  - "the bags are in the drawer here. no rezippening"
+  - "no zipper on this server. you're safe"
+  # blunt
+  - "no rezippening here"
+
+# Said as a reply, in the channel, to a member the rezippening bagged who
+# has just posted somewhere they can still see. At most once an hour each.
+# Every line must say /unzip: it is the whole point of the reply.
+zip.nudge:
+  # calm
+  - "you're in the ziploc bag for being quiet a while. type /unzip and everything comes back"
+  - "welcome back. you were bagged while you were away, /unzip gets your roles back"
+  - "you're still zipped from the rezippening. /unzip lets you out"
+  # neutral
+  - "you're in the bag. /unzip restores your roles"
+  - "zipped for inactivity. use /unzip to get back in"
+  # witty
+  - "talking from inside the bag? /unzip and come out properly"
+  - "i can hear you through the plastic. /unzip"
+  # blunt
+  - "you're zipped. /unzip"
+
+# Said privately to whoever ran /unzip while in the server's own ziploc
+# bag, the one staff close by hand. Not hers to open, and not a scolding.
+zip.staff_bag:
+  # calm
+  - "you're in the server's own bag, which staff closed. that one's theirs to open"
+  - "this bag isn't one of mine: staff put you in it, so ask them"
+  - "staff zipped this one by hand. they're the ones to ask"
+  # neutral
+  - "that's the staff's bag, not mine. ask a mod"
+  - "i can only open my own bags. this one's staff's"
+  # witty
+  - "wrong bag. this one has a staff label on it"
+  - "i'd open it, but it's not my zipper"
+  # blunt
+  - "staff's bag. ask staff"
+
+# Said privately to whoever ran /unzip while they are already being let
+# out, or while something else is changing their roles that moment.
+zip.busy:
+  # calm
+  - "i'm already letting you out. give it a moment"
+  - "one moment, i'm in the middle of your roles already"
+  - "already on it. try again in a few seconds if nothing happens"
+  # neutral
+  - "your roles are being changed right now. try again shortly"
+  - "busy with you already. give it a second"
+  # witty
+  - "the zipper's already moving. patience"
+  - "hands full with your bag already. one sec"
+  # blunt
+  - "already on it"

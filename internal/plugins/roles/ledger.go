@@ -25,6 +25,18 @@ func (p *Plugin) publishJailed(ctx context.Context, guildID, userID, actor, reas
 	})
 }
 
+// publishSentence reports a fresh sentence on marker: a jail, a vacation
+// note, or nothing for a zip, which is not a sanction (script_zip.go).
+func (p *Plugin) publishSentence(ctx context.Context, guildID, marker, userID, actor, reason string, duration time.Duration, releaseAt *time.Time) {
+	switch p.sentenceFor(guildID, marker) {
+	case vacationSentence:
+		p.publishVacation(ctx, guildID, userID, actor, reason, duration)
+	case zipSentence:
+	default:
+		p.publishJailed(ctx, guildID, userID, actor, reason, duration, releaseAt)
+	}
+}
+
 // publishResentenced reports a moved end date. A note rather than a second
 // jail, for the same reason the audit log gets roles.jail_resentenced and
 // not a second roles.jail: nobody was jailed here, and a ledger counting

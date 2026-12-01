@@ -180,6 +180,17 @@ const (
 	KeyRecapCantRead    Key = "recap.cant_read"
 	KeyRecapThanks      Key = "recap.thanks"
 	KeyRecapNotVotable  Key = "recap.not_votable"
+
+	// The zip script (internal/plugins/roles/script_zip.go). unzipped and
+	// not_zipped are said privately to whoever ran /unzip; countdown is the
+	// public caption under the rezippening countdown.
+	KeyZipUnzipped  Key = "zip.unzipped"
+	KeyZipNotZipped Key = "zip.not_zipped"
+	KeyZipCountdown Key = "zip.countdown"
+	KeyZipOff       Key = "zip.off"
+	KeyZipNudge     Key = "zip.nudge"
+	KeyZipStaffBag  Key = "zip.staff_bag"
+	KeyZipBusy      Key = "zip.busy"
 )
 
 // Register is how much personality a surface gets.
@@ -606,6 +617,18 @@ var specs = map[Key]spec{
 	KeyRecapCantRead:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "discord isn't sending me message content, so there's nothing i can recap"},
 	KeyRecapThanks:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "noted, thanks. it helps the next one"},
 	KeyRecapNotVotable:  {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i can't take a vote on that one anymore. it's too old, or it isn't a recap"},
+	KeyZipUnzipped:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're out of the bag and your roles are back"},
+	KeyZipNotZipped:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're not in a bag i can open"},
+	KeyZipNudge:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're in the ziploc bag. type /unzip to get your roles back"},
+	KeyZipStaffBag:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're in the server's own bag, which staff closed. that one's theirs to open"},
+	KeyZipBusy:          {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i'm already letting you out. give it a moment"},
+	KeyZipOff:           {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no rezippening in this server"},
+	KeyZipCountdown: {
+		register: RegisterPlayful,
+		required: []string{"when"},
+		maxLen:   maxEmbedDescription,
+		fallback: "the next rezippening is {when}",
+	},
 	KeyContestTicker: {
 		register: RegisterPlayful,
 		// No placeholders at all, deliberately: this scrolls past in a

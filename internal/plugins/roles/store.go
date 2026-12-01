@@ -95,8 +95,18 @@ type Store interface {
 	DueJails(ctx context.Context, guildID string, now time.Time) ([]JailRecord, error)
 	// ActiveJails returns jails still in force (not yet due, or indefinite):
 	// the ones a member could still be trying to escape by leaving and
-	// rejoining. Bounded; see maxActiveJailChecks.
-	ActiveJails(ctx context.Context, guildID string, now time.Time) ([]JailRecord, error)
+	// rejoining. Bounded; see maxActiveJailChecks. Rows on the markers in
+	// except are left out: the zip script's bags hold hundreds of
+	// indefinite rows that would otherwise crowd real jails off the end of
+	// the bound.
+	ActiveJails(ctx context.Context, guildID string, now time.Time, except ...string) ([]JailRecord, error)
+	// JailUsers is everyone whose row is on marker, unbounded.
+	JailUsers(ctx context.Context, guildID, marker string) ([]string, error)
+	// RestampJail rewrites who, why and when of an existing row, leaving
+	// the snapshot: a jail that starts from the zip script's bag is a fresh
+	// sentence and must not carry the bag's "merlin, rezippening, last
+	// Monday". Returns ErrNotJailed if no record exists.
+	RestampJail(ctx context.Context, guildID, userID, jailedBy, reason string, at time.Time) error
 
 	InsertGrant(ctx context.Context, rec GrantRecord) error
 	GetGrant(ctx context.Context, guildID, userID, roleID string) (GrantRecord, bool, error)
@@ -269,14 +279,41 @@ func (s *pgStore) DueJails(ctx context.Context, guildID string, now time.Time) (
 // a bigger problem than the tail of the list.
 const maxActiveJailChecks = 200
 
-func (s *pgStore) ActiveJails(ctx context.Context, guildID string, now time.Time) ([]JailRecord, error) {
+func (s *pgStore) RestampJail(ctx context.Context, guildID, userID, jailedBy, reason string, at time.Time) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE role_jails SET jailed_by = $3, reason = $4, jailed_at = $5 WHERE guild_id = $1 AND user_id = $2`,
+		guildID, userID, jailedBy, reason, at)
+	if err != nil {
+		return fmt.Errorf("roles store: restamp jail: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotJailed
+	}
+	return nil
+}
+
+func (s *pgStore) JailUsers(ctx context.Context, guildID, marker string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT user_id FROM role_jails WHERE guild_id = $1 AND jail_role_id = $2`, guildID, marker)
+	if err != nil {
+		return nil, fmt.Errorf("roles store: jail users: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("roles store: jail users: %w", err)
+	}
+	return ids, nil
+}
+
+func (s *pgStore) ActiveJails(ctx context.Context, guildID string, now time.Time, except ...string) ([]JailRecord, error) {
+	if except == nil {
+		except = []string{}
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT user_id, snapshot_role_ids, jail_role_id, jailed_at, release_at, jailed_by, reason
 		FROM role_jails
-		WHERE guild_id = $1 AND (release_at IS NULL OR release_at > $2)
+		WHERE guild_id = $1 AND (release_at IS NULL OR release_at > $2) AND jail_role_id <> ALL($4)
 		ORDER BY jailed_at DESC
 		LIMIT $3
-	`, guildID, now, maxActiveJailChecks)
+	`, guildID, now, maxActiveJailChecks, except)
 	if err != nil {
 		return nil, fmt.Errorf("roles store: active jails: %w", err)
 	}

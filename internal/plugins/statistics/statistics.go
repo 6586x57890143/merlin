@@ -693,3 +693,89 @@ func (p *Plugin) guildInfo(guildID string) (name string, members int) {
 func (p *Plugin) Perms(string) discord.Permissions {
 	return discord.PermissionViewChannel | discord.PermissionReadMessageHistory
 }
+
+// Active is everyone who posted or sat in voice in guildID since since, for
+// the roles plugin's zip script, and the earliest instant the counts still
+// cover: when counting began, or the retention cutoff if later. Zero
+// counting time means the counts speak for nothing: this plugin is off in
+// the guild, or has never counted it. A caller deciding who has gone quiet
+// must check that counting began before since, or everyone it did not see
+// reads as silent. Messages still in the unflushed counter are missed,
+// which is at most flushEvery of activity.
+//
+// ponytail: a stretch where this plugin was turned off and back on is not
+// remembered, so its silence reads as real. Store off/on instants if that
+// ever bags somebody it shouldn't have.
+func (p *Plugin) Active(ctx context.Context, guildID string, since time.Time) (map[string]bool, time.Time, error) {
+	if !p.enabled(guildID) {
+		return nil, time.Time{}, nil
+	}
+	rows, err := p.store.Report(ctx, guildID, "", since, p.now().Add(time.Hour))
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	out := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		if r.Messages > 0 || r.VoiceSeconds > 0 {
+			out[r.UserID] = true
+		}
+	}
+	covered, err := p.counted(ctx, guildID)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return out, covered, nil
+}
+
+// Coverage is Active's second answer alone: for a settings page that only
+// says whether the window is covered.
+func (p *Plugin) Coverage(ctx context.Context, guildID string) (time.Time, error) {
+	if !p.enabled(guildID) {
+		return time.Time{}, nil
+	}
+	return p.counted(ctx, guildID)
+}
+
+// counted is the earliest instant from which the counts can be trusted to
+// mean silence: the later of counting's start and the retention cutoff
+// (memberCoverage), and after the last whole UTC day in which nothing at
+// all was counted. live_since is set once and survives the plugin being
+// turned off, so a stretch with it off has no rows and looks like a server
+// where nobody spoke; an empty day is read as that, never as a quiet one.
+// Zero when nothing was ever counted; an error when it couldn't be read,
+// which is not the same answer and must not be shown as one.
+//
+// ponytail: an off stretch shorter than a day, or one on a server that
+// posted in it some other way, isn't caught. Record enable times if that
+// ever matters.
+func (p *Plugin) counted(ctx context.Context, guildID string) (time.Time, error) {
+	now := p.now()
+	cfg, err := p.store.Config(ctx, guildID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if cfg.LiveSince.IsZero() {
+		return time.Time{}, nil
+	}
+	from := p.memberCoverage(ctx, guildID, now)
+	if from.IsZero() {
+		return time.Time{}, errors.New("statistics: coverage unreadable")
+	}
+	days, err := p.store.Days(ctx, guildID, "", from, now)
+	if err != nil {
+		return time.Time{}, err
+	}
+	seen := make(map[time.Time]bool, len(days))
+	for _, d := range days {
+		if d.Messages > 0 || d.VoiceSeconds > 0 {
+			seen[d.Day.UTC().Truncate(24*time.Hour)] = true
+		}
+	}
+	const day = 24 * time.Hour
+	for d := from.UTC().Truncate(day).Add(day); !d.Add(day).After(now); d = d.Add(day) {
+		if !seen[d] {
+			from = d.Add(day)
+		}
+	}
+	return from, nil
+}

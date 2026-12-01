@@ -435,6 +435,36 @@ func (f *fakeOps) CreateRole(guildID snowflake.ID, data discord.RoleCreate) (*di
 	return &out, nil
 }
 
+func (f *fakeOps) DeleteRole(guildID, roleID snowflake.ID) error {
+	f.deleteRole(guildID.String(), roleID.String())
+	return nil
+}
+
+func (f *fakeOps) UpdateRole(guildID, roleID snowflake.ID, u discord.RoleUpdate) (*discord.Role, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.roles[guildID.String()] {
+		if r.ID != roleID.String() {
+			continue
+		}
+		if u.Name != nil {
+			r.Name = *u.Name
+		}
+		if u.Color != nil {
+			r.Color = *u.Color
+		}
+		if u.Hoist != nil {
+			r.Hoist = *u.Hoist
+		}
+		if u.Permissions != nil {
+			r.Permissions = *u.Permissions
+		}
+		out := r.disgo()
+		return &out, nil
+	}
+	return nil, fmt.Errorf("fakeOps: unknown role %s", roleID)
+}
+
 // UpdateRolePositions applies the positions given and records the call.
 func (f *fakeOps) UpdateRolePositions(guildID snowflake.ID, u []discord.RolePositionUpdate) ([]discord.Role, error) {
 	f.mu.Lock()
@@ -793,7 +823,32 @@ func (f *fakeStore) DueJails(ctx context.Context, guildID string, now time.Time)
 // due, or indefinite. Sorted by user ID rather than the real store's
 // jailed_at DESC purely so test output is stable; the ordering only exists
 // there to decide what falls off the LIMIT, which this fake has no need for.
-func (f *fakeStore) ActiveJails(ctx context.Context, guildID string, now time.Time) ([]JailRecord, error) {
+func (f *fakeStore) RestampJail(_ context.Context, guildID, userID, jailedBy, reason string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for k, rec := range f.jails {
+		if rec.GuildID == guildID && rec.UserID == userID {
+			rec.JailedBy, rec.Reason, rec.JailedAt = jailedBy, reason, at
+			f.jails[k] = rec
+			return nil
+		}
+	}
+	return ErrNotJailed
+}
+
+func (f *fakeStore) JailUsers(_ context.Context, guildID, marker string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, rec := range f.jails {
+		if rec.GuildID == guildID && rec.JailRoleID == marker {
+			out = append(out, rec.UserID)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) ActiveJails(ctx context.Context, guildID string, now time.Time, except ...string) ([]JailRecord, error) {
 	if f.activeJailsErr != nil {
 		return nil, f.activeJailsErr
 	}
@@ -801,7 +856,7 @@ func (f *fakeStore) ActiveJails(ctx context.Context, guildID string, now time.Ti
 	defer f.mu.Unlock()
 	var out []JailRecord
 	for _, rec := range f.jails {
-		if rec.GuildID == guildID && (rec.ReleaseAt == nil || rec.ReleaseAt.After(now)) {
+		if rec.GuildID == guildID && (rec.ReleaseAt == nil || rec.ReleaseAt.After(now)) && !slices.Contains(except, rec.JailRoleID) {
 			out = append(out, rec)
 		}
 	}
@@ -879,6 +934,7 @@ func (f *fakeStore) ListGrants(ctx context.Context, guildID, userID string) ([]G
 // --- fakeSettings: in-memory JailChannelConfig ---
 
 type fakeSettings struct {
+	modRoles             map[string][]string
 	mu                   sync.Mutex
 	allowed              map[string][]string // guildID -> channel IDs
 	conversation         map[string][]string
@@ -1019,6 +1075,12 @@ func (f *fakeSettings) RemoveVacationAllowedChannel(ctx context.Context, guildID
 	defer f.mu.Unlock()
 	f.vacationAllowed[guildID] = slices.DeleteFunc(f.vacationAllowed[guildID], func(id string) bool { return id == channelID })
 	return nil
+}
+
+func (f *fakeSettings) ModRoleIDs(guildID string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.modRoles[guildID]
 }
 
 func (f *fakeSettings) MemberRoleID(guildID string) string {

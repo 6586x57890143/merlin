@@ -376,6 +376,10 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	// what it actually does rather than a compiled-in guess. Structural,
 	// like WithJailer: aimod never imports statistics.
 	aimodPlugin.WithTraffic(statisticsPlugin)
+	// The zip script asks statistics who has been active, the same way:
+	// structural, so roles never imports statistics.
+	rolesPlugin.WithZip(roles.NewPostgresZipStore(db.Pool), statisticsPlugin,
+		func(guildID string) bool { return settingsStore.PluginEnabled(guildID, "roles") })
 	registry.Register(adminconfigPlugin)
 	// Another bird on the link may ask merlin for a role an admin allowed
 	// it (/fleet); fleetgrant decides, the link only carries the ask.
@@ -591,6 +595,9 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	// GUILD_MESSAGES delivers without any privileged intent. A map write
 	// under a lock.
 	onMessage := []func(discord.Message){statisticsPlugin.HandleMessage}
+	// The zip script reminds a bagged member who posts that /unzip lets
+	// them out. Reads only the author's roles, never the text.
+	onMessage = append(onMessage, rolesPlugin.HandleMessage)
 	var onEdit []func(discord.Message)
 	// Voice time is booked from channel changes (member, channel, hour;
 	// never a session log). Same map write under the same lock. The state
