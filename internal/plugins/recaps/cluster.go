@@ -28,6 +28,8 @@ const (
 	// lineOverhead is what a line carries besides its words: "m123 u45: ",
 	// " [+12]", " [img]", " (to m99)".
 	lineOverhead = 40
+	// quoteMax is how much of an unsent reply target a line quotes.
+	quoteMax = 80
 )
 
 // tier is how much a recap says, from how much happened.
@@ -35,31 +37,36 @@ type tier struct {
 	name string
 	// highlights is the most asked for, chars the most of the window
 	// sent and tokens the ceiling on what comes back. The ceiling counts
-	// thinking, which some models always do (see dragoman.maxTokens), so it
-	// is roomy; how long the recap is comes from the prompt.
+	// thinking, which the recap is given room for: who said what to whom is
+	// worked out, not skimmed. How long the recap is comes from the prompt.
 	highlights, chars, tokens int
 	detail                    string
 }
 
+// The room is generous: a model shown a twentieth of a busy channel's day
+// joins the fragments into stories nobody told. A recap costs well under a
+// cent at busy.
 var (
 	quiet  = tier{name: "quiet"}
-	light  = tier{name: "light", highlights: 3, chars: 6000, tokens: 4000, detail: "a sentence or two each"}
-	normal = tier{name: "normal", highlights: 6, chars: 16000, tokens: 6000, detail: "two to four sentences each"}
-	busy   = tier{name: "busy", highlights: 10, chars: 32000, tokens: 8000,
-		detail: "in detail: what was said, by whom, how it went and how it ended"}
+	light  = tier{name: "light", highlights: 4, chars: 10000, tokens: 8000, detail: "two to four sentences each"}
+	normal = tier{name: "normal", highlights: 6, chars: 28000, tokens: 12000, detail: "three to five sentences each"}
+	busy   = tier{name: "busy", highlights: 8, chars: 64000, tokens: 16000,
+		detail: "in detail: what was said, by whom, to whom, how it went and how it ended"}
 )
 
-// tierFor is how much to say about n conversations of substance.
-func tierFor(n int) tier {
+// tierFor is how much to say about n conversations of substance holding
+// kept messages between them. Both count: one channel busy all day is a
+// single conversation by the clock and a busy day by any other measure.
+func tierFor(n, kept int) tier {
 	switch {
 	case n == 0:
 		return quiet
-	case n <= 3:
-		return light
-	case n <= 8:
+	case n > 8 || kept > 400:
+		return busy
+	case n > 3 || kept > 100:
 		return normal
 	}
-	return busy
+	return light
 }
 
 // cluster is one conversation: a channel's messages with no long silence.
@@ -130,7 +137,7 @@ func planFor(ms []message, window time.Duration) plan {
 			p.clusters = append(p.clusters, c)
 		}
 	}
-	p.tier = tierFor(len(p.clusters))
+	p.tier = tierFor(len(p.clusters), p.kept)
 	return p
 }
 
@@ -141,6 +148,9 @@ type packed struct {
 	text   string
 	users  map[string]string  // alias -> user ID
 	refs   map[string]message // alias -> message
+	// grounds is who each ref may name: its author, whom it answers, and
+	// whom it mentions, as user IDs.
+	grounds map[string][]string
 	sent   int
 	legend []string
 	// cluster is the conversation each sent message was in, by message ID.
@@ -151,7 +161,7 @@ type packed struct {
 // given room by its weight. Inside one, the messages that matter most are
 // kept, in the order they were said.
 func pack(p plan, names map[string]string, optedOut []string) packed {
-	out := packed{users: map[string]string{}, refs: map[string]message{}, cluster: map[string]int{}}
+	out := packed{users: map[string]string{}, refs: map[string]message{}, grounds: map[string][]string{}, cluster: map[string]int{}}
 	alias := map[string]string{} // user ID -> alias
 	user := func(id, name string) string {
 		if a, ok := alias[id]; ok {
@@ -201,21 +211,33 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 			for _, id := range l.ids {
 				ref[id] = a
 			}
-			s := a + " " + user(l.first.authorID, l.first.author) + ": " + unmention(l.text, names, func(id string) string {
+			grounds := []string{l.first.authorID}
+			person := func(id string) string {
 				if name, ok := mentioned[id]; ok && !slices.Contains(optedOut, id) {
+					grounds = append(grounds, id)
 					return user(id, name)
 				}
 				return "someone"
-			})
+			}
+			s := a + " " + user(l.first.authorID, l.first.author) + ": " + unmention(l.text, names, person)
 			if l.reactions > 0 {
 				s += fmt.Sprintf(" [+%d]", l.reactions)
 			}
 			if l.attachments > 0 {
 				s += " [img]"
 			}
+			// Who a reply answers, always: by ref when that was sent, else by
+			// who wrote it and what they said, so "you" has someone to mean.
 			if to, ok := ref[l.first.replyTo]; ok {
+				grounds = append(grounds, out.refs[to].authorID)
 				s += " (to " + to + ")"
+			} else if id := l.first.replyAuthorID; id != "" && !slices.Contains(optedOut, id) {
+				grounds = append(grounds, id)
+				s += fmt.Sprintf(" (to %s: %q)", user(id, l.first.replyAuthor), unmention(clean(l.first.replyText, quoteMax), names, func(string) string { return "someone" }))
+			} else if l.first.replyTo != "" {
+				s += " (to someone)"
 			}
+			out.grounds[a] = grounds
 			body.WriteString(s + "\n")
 			room -= len(s) + 1
 			out.sent += l.count
@@ -262,6 +284,10 @@ func pick(ms []message, room int, size func(string) int) []line {
 	keep := make([]bool, len(runs))
 	for _, i := range order {
 		cost := size(runs[i].text) + lineOverhead
+		if f := runs[i].first; f.replyAuthorID != "" {
+			// The quote of what it answers, if that is not sent itself.
+			cost += size(clean(f.replyText, quoteMax)) + 12
+		}
 		if cost > room {
 			continue
 		}

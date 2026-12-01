@@ -222,17 +222,12 @@ func fit(guildID string, r recap) []highlight {
 	return r.highlights
 }
 
-// part is one highlight as the embed shows it.
+// part is one highlight as the embed shows it, with one jump link, to the
+// message it rests on most: a link costs a hundred characters of the
+// embed's four thousand, and three each left the words a quarter of it.
 func part(guildID string, h highlight) string {
-	var where []string
-	for i, m := range h.links {
-		label := "jump"
-		if i > 0 {
-			label = fmt.Sprint(i + 1)
-		}
-		where = append(where, "["+label+"]("+core.MessageLink(guildID, m.channelID, m.id)+")")
-	}
-	return "\n\n**" + h.title + "**\n" + h.body + "\n-# " + core.MentionChannel(h.links[0].channelID) + " · " + strings.Join(where, " ")
+	m := h.links[0]
+	return "\n\n**" + h.title + "**\n" + h.body + "\n-# " + core.MentionChannel(m.channelID) + " · [jump](" + core.MessageLink(guildID, m.channelID, m.id) + ")"
 }
 
 // footer is what one recap read and what it cost.

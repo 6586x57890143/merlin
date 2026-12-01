@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 	"time"
@@ -18,17 +19,30 @@ const (
 	reserve     = 0.8
 	callTimeout = 90 * time.Second
 	titleMax    = 90
-	bodyMax     = 700
+	bodyMax     = 900
 )
 
 // rules are the same for every guild and come first, so a gateway that
 // caches prompt prefixes caches them.
-const rules = `you write the recap of a discord server: what members talked about and what happened while others were away. the conversations below are what was said, grouped by channel; people are u1, u2 and messages m1, m2.
+const rules = `you write the recap of a discord server: what happened while members were away, who was involved, and how it went. below is what was said, grouped by channel and stretch of time.
+
+how to read it:
+- people are u1, u2 and messages m1, m2. a line "m12 u3: text" is message m12, written by u3.
+- "(to m9)" means the line answers m9. "(to u4: "...")" means it answers an earlier message by u4 that is not shown, quoted in part. "(to someone)" answers someone not listed.
+- "[+5]" is the most reactions of one kind, "[img]" a picture or file. lines joined by " / " are one person's messages in a row.
+- a busy channel holds several conversations at once, interleaved. follow the answers and the names to tell them apart: two lines next to each other are not about the same thing unless they show it.
+
+being right comes first:
+- who did or said something is the author of the line that shows it. a name inside a line is who it is about, not who wrote it.
+- "you", "he", "she" and "they" in a line point at somebody only when an answer or a mention shows who. if nothing shows it, write "someone" or leave it out.
+- tell what was said, not what it might mean. a joke, bait, irony or a threat made in jest is told as one ("joked that"), never as something that happened. a claim or accusation is told as who made it, never as fact.
+- never join separate conversations into one story, and never fill a gap with a guess: leave out what you can't tell.
+- every person a highlight names must be the author of, mentioned in, or answered by one of its refs. list in refs every message the highlight rests on, the most telling first.
 
 what goes in:
 - substance: news, announcements, decisions, plans, things made or shared, questions that got real answers, disagreements and how they ended, events, and moments the room clearly loved (many reactions, many replies).
-- group by topic, not by channel or by time: one highlight per topic, however many channels it spread over.
-- say who was involved. write people only as {u3}, from the list; never a name, never someone who isn't listed.
+- one highlight per topic, however many channels it spread over. cover every topic several people took part in, the biggest first, before giving any one more words.
+- say who took part and what each of them said or did. write people only as {u3}, braces included, from the list; never a name, never someone who isn't listed.
 
 what stays out:
 - greetings, small talk, banter that went nowhere, and anything nobody took up, unless the room made a moment of it.
@@ -38,7 +52,6 @@ what stays out:
 how it reads:
 - plain lowercase english, short sentences, no emoji, no hashtags, no em dashes. report, don't cheer.
 - headline: one line, the gist of the whole window.
-- every highlight lists the m refs it rests on, the most telling first.
 - if nothing of substance happened, return no highlights and say so in the headline.`
 
 // schema is the answer's shape.
@@ -70,13 +83,25 @@ func prompt(p plan, pk packed, focus, notes string) core.Prompt {
 	if notes = strings.TrimSpace(notes); notes != "" {
 		sys += "\n\nwhat this server's members have said they want from a recap:\n" + notes
 	}
-	user := fmt.Sprintf("the last %d hours. write at most %d highlights, %s.\n\n%s",
-		int(p.window.Hours()), p.tier.highlights, p.tier.detail, pk.text)
+	user := fmt.Sprintf("the last %d hours. write at most %d highlights, %s, and keep the headline, titles and bodies together under %d characters.\n\n%s",
+		int(p.window.Hours()), p.tier.highlights, p.tier.detail, textRoom(p.tier), pk.text)
+	// Not Brief: telling who said what to whom across interleaved talk is
+	// the reasoning a recap is for, and skimming it is how stories got made up.
 	return core.Prompt{
 		System: sys, User: user, SchemaName: "recap", Schema: schema,
-		MaxTokens: p.tier.tokens, Timeout: callTimeout, Reserve: reserve, Brief: true,
+		MaxTokens: p.tier.tokens, Timeout: callTimeout, Reserve: reserve,
 	}
 }
+
+// textRoom is how much of the embed the model's words may take: what each
+// highlight's jump link, channel and formatting leave.
+func textRoom(t tier) int {
+	return descriptionRoom - 200 - t.highlights*linkRoom
+}
+
+// linkRoom is one highlight's marks besides its words: its jump link of
+// about a hundred characters, the channel and the formatting (part).
+const linkRoom = 150
 
 // answer is what the model sends back.
 type answer struct {
@@ -104,7 +129,10 @@ type recap struct {
 }
 
 var (
-	personRe = regexp.MustCompile(`\{(u\d+)\}`)
+	// personRe is a person as the model writes them: in braces as asked, or
+	// bare or after an @ as models often do anyway. Bare, it was dropped,
+	// which left sentences with nobody doing anything.
+	personRe = regexp.MustCompile(`@?\{?\b(u\d+)\b\}?`)
 	// refsRe is a list of message refs in brackets, which means nothing to
 	// a reader, and bareRe an alias written without its braces.
 	refsRe = regexp.MustCompile(`\s*[(\[]\s*m\d+(?:\s*[,;/ ]\s*(?:and\s+)?m\d+)*\s*[)\]]`)
@@ -113,7 +141,7 @@ var (
 	// markdown is what Discord would format, escaped so a planted message
 	// can't hide text behind a spoiler or break a heading.
 	markdown = strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "\\`", "|", `\|`)
-	bareRe   = regexp.MustCompile(`\b[um]\d+\b`)
+	bareRe   = regexp.MustCompile(`\bm\d+\b`)
 	// mdLink is a masked link, kept as its words.
 	mdLink   = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 	spaceRe  = regexp.MustCompile(`[ \t]{2,}`)
@@ -134,37 +162,52 @@ func parse(text string, pk packed, limit int) (recap, error) {
 	if err := json.Unmarshal([]byte(text), &a); err != nil {
 		return recap{}, fmt.Errorf("recaps: unreadable answer: %w", err)
 	}
-	r := recap{headline: tidy(a.Headline, pk, titleMax*2), offered: len(a.Highlights)}
-	if r.headline == "" {
-		return recap{}, errEmpty
-	}
+	r := recap{offered: len(a.Highlights)}
+	// The headline may name whoever a posted highlight may.
+	anyone := map[string]bool{}
 	for _, h := range a.Highlights {
 		if len(r.highlights) == limit {
 			break
 		}
-		out := highlight{title: tidy(h.Title, pk, titleMax), body: tidy(h.Body, pk, bodyMax)}
+		// Who this highlight may name: the people its refs show taking part.
+		named := map[string]bool{}
+		var links []message
 		seen := map[string]bool{}
 		for _, ref := range h.Refs {
-			if m, ok := pk.refs[strings.Trim(ref, "{} ")]; ok && !seen[m.id] && len(out.links) < 3 {
-				seen[m.id] = true
-				out.links = append(out.links, m)
+			ref = strings.Trim(ref, "{} ")
+			m, ok := pk.refs[ref]
+			if !ok || seen[m.id] {
+				continue
+			}
+			seen[m.id] = true
+			for _, id := range pk.grounds[ref] {
+				named[id] = true
+			}
+			if len(links) < 3 {
+				links = append(links, m)
 			}
 		}
+		out := highlight{title: tidy(h.Title, pk, named, titleMax), body: tidy(h.Body, pk, named, bodyMax), links: links}
 		// A highlight resting on nothing that was said is not one.
 		if out.title != "" && out.body != "" && len(out.links) > 0 {
 			r.highlights = append(r.highlights, out)
+			maps.Copy(anyone, named)
 		}
+	}
+	if r.headline = tidy(a.Headline, pk, anyone, titleMax*2); r.headline == "" {
+		return recap{}, errEmpty
 	}
 	return r, nil
 }
 
 // tidy is model text made safe to post: people as mentions (which never
-// ping, see core.noPings), anyone unknown as "someone", no stray aliases,
+// ping, see core.noPings) where named shows them taking part, anyone else
+// as "someone", no stray message refs,
 // no mentions, emoji or links of its own (a planted message can ask for
 // them; jump links are code's), and merlin's punctuation. It is clipped
 // last, and a mention the clip cut through is dropped whole: clipping an
 // alias first could leave "{u1" of "{u12}" to be read as somebody else.
-func tidy(s string, pk packed, n int) string {
+func tidy(s string, pk packed, named map[string]bool, n int) string {
 	s = mdLink.ReplaceAllString(s, "$1")
 	s = strings.Map(noEmoji, linkRe.ReplaceAllString(tokenRe.ReplaceAllString(s, ""), ""))
 	s = bareLink.ReplaceAllString(s, "")
@@ -172,18 +215,22 @@ func tidy(s string, pk packed, n int) string {
 	s = strings.TrimSpace(spaceRe.ReplaceAllString(punctuation.Replace(s), " "))
 	s = markdown.Replace(s)
 	s = personRe.ReplaceAllStringFunc(s, func(t string) string {
-		if id, ok := pk.users[t[1:len(t)-1]]; ok {
+		id, ok := pk.users[personRe.FindStringSubmatch(t)[1]]
+		switch {
+		case ok && named[id]:
 			return core.MentionUser(id)
+		case ok || strings.Contains(t, "{"):
+			// Somebody the cited messages don't show taking part, or an alias
+			// made up.
+			return "someone"
 		}
-		return "someone"
+		// Not an alias here.
+		return t
 	})
-	// A bare alias is dropped, never made a mention: "the u2 reunion" must
-	// not name a member. Only what really is an alias here: "m4" may be a
-	// rifle.
+	// A bare message ref is dropped. Only what really is one here: "m4" may
+	// be a rifle.
 	s = bareRe.ReplaceAllStringFunc(s, func(t string) string {
-		_, ref := pk.refs[t]
-		_, person := pk.users[t]
-		if ref || person {
+		if _, ref := pk.refs[t]; ref {
 			return ""
 		}
 		return t

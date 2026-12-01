@@ -20,7 +20,7 @@ func TestAClipNeverNamesTheWrongMember(t *testing.T) {
 	pk := packed{users: map[string]string{"u1": "11", "u12": "1212"}}
 	text := strings.Repeat("a", 30) + " asked {u12} about it"
 	for n := 30; n < len(text)+5; n++ {
-		got := tidy(text, pk, n)
+		got := tidy(text, pk, everyone, n)
 		if strings.Contains(got, "<@11>") || strings.Contains(got, "{") || strings.Contains(got, "<@1212") && !strings.Contains(got, "<@1212>") {
 			t.Fatalf("clipped at %d: %q", n, got)
 		}
