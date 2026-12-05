@@ -23,6 +23,8 @@ var callSites = []struct{ action, old, new string }{
 	{"roles.supporter_grant", "", "user=<@1001> role=<@&501> until=2026-11-25T14:00:00Z"},
 	{"rotation.archive_perms_fixed", "<#300>", "category overwrites corrected, 2 channel(s) resynced"},
 	{"channel.rotated", "<#300>", "<#301>"},
+	{"rotation.remove", "", "channel=<#300>"},
+	{"rotation.remove", "", `channel=<#300> archive=<#200> interval=1d reason="the channel was deleted, so there is nothing left to rotate"`},
 	{"archive.deleted", "<#300>", ""},
 	{"config.admin_added", "", "<@99>"},
 	{"config.mod_role_removed", "<@&501>", ""},

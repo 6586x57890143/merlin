@@ -367,7 +367,7 @@ func (p *Plugin) remove(ctx context.Context, ix *core.Ix, channelID string) stri
 	if err := p.settings.RemoveRotationChannel(ctx, ix.GuildID, channelID); err != nil {
 		return fmt.Sprintf("✗ Couldn't remove: %v", err)
 	}
-	p.auditConfigChange(ctx, ix, "rotation.remove", fmt.Sprintf("channel=<#%s>", channelID), "")
+	p.auditConfigChange(ctx, ix, "rotation.remove", "", "channel="+core.MentionChannel(channelID))
 	return fmt.Sprintf("✓ <#%s> no longer rotates. Its archives are untouched.", channelID)
 }
 
