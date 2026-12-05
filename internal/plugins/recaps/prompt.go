@@ -85,11 +85,13 @@ func prompt(p plan, pk packed, focus, notes string) core.Prompt {
 	}
 	user := fmt.Sprintf("the last %d hours. write at most %d highlights, %s, and keep the headline, titles and bodies together under %d characters.\n\n%s",
 		int(p.window.Hours()), p.tier.highlights, p.tier.detail, textRoom(p.tier), pk.text)
-	// Not Brief: telling who said what to whom across interleaved talk is
-	// the reasoning a recap is for, and skimming it is how stories got made up.
+	// Brief: without it a thinking model given a busy day thinks until the
+	// token ceiling or the timeout and answers nothing (seen live: 16,000
+	// tokens of thinking, an empty answer, a cent spent). Accuracy comes from
+	// what it is shown and what parse checks, not from thinking longer.
 	return core.Prompt{
 		System: sys, User: user, SchemaName: "recap", Schema: schema,
-		MaxTokens: p.tier.tokens, Timeout: callTimeout, Reserve: reserve,
+		MaxTokens: p.tier.tokens, Timeout: callTimeout, Reserve: reserve, Brief: true,
 	}
 }
 
