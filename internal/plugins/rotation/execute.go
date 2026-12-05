@@ -2,6 +2,7 @@ package rotation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/6586x57890143/merlin/internal/core"
@@ -49,10 +51,34 @@ func (p *Plugin) makeRotationJob(guildID string, rotationID int64) func(ctx cont
 				p.log.Info("rotation: skipped, writes paused", "guild", guildID, "channel", rc.ChannelID)
 				return nil
 			}
+			if errors.Is(err, errChannelGone) {
+				return p.forgetGone(ctx, guildID, rc)
+			}
 			return err
 		}
 		return nil
 	}
+}
+
+// errChannelGone is the rotating channel itself answered Unknown Channel:
+// deleted, so there is nothing left to rotate.
+var errChannelGone = errors.New("rotation: the rotating channel no longer exists")
+
+// forgetGone removes the rotation of a channel Discord says is gone, so its
+// job and heads-up are dropped (removing publishes EventConfigChanged, and
+// reconcile unregisters both) instead of failing every tick forever. Only
+// on gone, never on failed: any other error keeps the slot and retries.
+// Archives are untouched, as with /rotation remove.
+func (p *Plugin) forgetGone(ctx context.Context, guildID string, rc settings.RotationChannel) error {
+	if err := p.settings.RemoveRotationChannel(ctx, guildID, rc.ChannelID); err != nil {
+		return fmt.Errorf("rotation: remove deleted channel %s: %w", rc.ChannelID, err)
+	}
+	p.log.Info("rotation: channel deleted, rotation removed", "guild", guildID, "channel", rc.ChannelID)
+	if err := p.audit.Record(ctx, guildID, core.ActorSystem, "rotation.remove", "channel="+core.MentionChannel(rc.ChannelID),
+		"reason=\"the channel was deleted\""); err != nil {
+		p.log.Error("rotation: audit record failed", "action", "rotation.remove", "err", err)
+	}
+	return nil
 }
 
 // rotate runs one rotation cycle. It is safe to re-enter from scratch on
@@ -103,6 +129,9 @@ func (p *Plugin) rotate(ctx context.Context, guildID string, rc settings.Rotatio
 
 	// Confused-deputy check (spec.MD §4): confirm guild ownership rather
 	// than trusting rc.ChannelID blindly.
+	if core.HasDiscordErrorCode(channelErr, int(rest.JSONErrorCodeUnknownChannel)) {
+		return fmt.Errorf("%w: %s: %w", errChannelGone, rc.ChannelID, channelErr)
+	}
 	if channelErr != nil {
 		return fmt.Errorf("rotation: fetch channel %s: %w", rc.ChannelID, channelErr)
 	}
