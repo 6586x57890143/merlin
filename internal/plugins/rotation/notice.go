@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/rest"
 
 	"github.com/6586x57890143/merlin/internal/core"
 	"github.com/6586x57890143/merlin/internal/discordguard"
@@ -67,6 +68,14 @@ func (p *Plugin) postDueNotices(ctx context.Context, guildID string) error {
 		if err := p.noticeForChannel(ctx, guildID, rc, now); err != nil {
 			if discordguard.Skipped(err) {
 				return err
+			}
+			if core.HasDiscordErrorCode(err, int(rest.JSONErrorCodeUnknownChannel)) {
+				// The channel was deleted: the slot goes, as when its rotation
+				// finds it gone, rather than failing here every cycle.
+				if err := p.forgetGone(ctx, guildID, rc); err != nil {
+					p.log.Error("rotation notice: remove deleted channel", "guild", guildID, "channel", rc.ChannelID, "err", err)
+				}
+				continue
 			}
 			p.log.Error("rotation notice: could not post", "guild", guildID, "channel", rc.ChannelID, "err", err)
 		}

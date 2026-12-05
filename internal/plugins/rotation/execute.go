@@ -74,8 +74,13 @@ func (p *Plugin) forgetGone(ctx context.Context, guildID string, rc settings.Rot
 		return fmt.Errorf("rotation: remove deleted channel %s: %w", rc.ChannelID, err)
 	}
 	p.log.Info("rotation: channel deleted, rotation removed", "guild", guildID, "channel", rc.ChannelID)
-	if err := p.audit.Record(ctx, guildID, core.ActorSystem, "rotation.remove", "channel="+core.MentionChannel(rc.ChannelID),
-		"reason=\"the channel was deleted\""); err != nil {
+	// One detail, so the card files it as facts with the reason quoted. A
+	// deleted channel's mention shows as #unknown, so the slot is also named
+	// by what still stands: its archive category and interval.
+	detail := fmt.Sprintf(`channel=%s archive=%s interval=%s reason="the channel was deleted, so there is nothing left to rotate"`,
+		core.MentionChannel(rc.ChannelID), core.MentionChannel(rc.ArchiveCategoryID),
+		core.FormatDuration(time.Duration(rc.IntervalMinutes)*time.Minute))
+	if err := p.audit.Record(ctx, guildID, core.ActorSystem, "rotation.remove", "", detail); err != nil {
 		p.log.Error("rotation: audit record failed", "action", "rotation.remove", "err", err)
 	}
 	return nil
