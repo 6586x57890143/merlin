@@ -105,6 +105,7 @@ CI (`.github/workflows/ci.yml`): vet, lint, race tests, govulncheck, gitleaks, D
 - **New channel first**: create and populate the replacement before touching the original. The reveal/archive swap is deliberately serial.
 - `restorePosition` runs **after** the archive, is non-fatal, skipped on the resumed path.
 - Retention deadline is **re-derived every sweep** (`archiveDeadline`: `ArchivedAt` + the slot's current `RetentionHours`, via `rotation_archives.rotation_id`); `delete_after` is a fallback. nil = keep forever; moving an archive out of its category = keep it.
+- **A deleted rotating channel removes its slot** (`forgetGone`): Unknown Channel on the preflight fetch removes the rotation (audited, archives kept), which drops its job and heads-up; any other failure retries.
 - `rotation-sweep` exists only where there are rotating channels or pending archives; a failed lookup leaves it as is.
 - `interval_minutes`, floor `minRotationInterval` (1h). `core.ParseFlexibleDuration` takes m/h/d.
 - **Disclosure** (`full|cadence|retention|generic`) maps to six voice keys via `introKey` (key and vars together); `plainRetentionNotice` honours it. Closed set (validation, normalization, CHECK); unreadable = `full`. `archive_visibility: whitelist` accepted, no longer offered.
