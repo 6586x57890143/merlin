@@ -179,7 +179,7 @@ func nameAlias(name string, taken map[string]string, n int) string {
 		}
 	}
 	a := string(b)
-	if len(b) < 2 || reservedAlias.MatchString(a) {
+	if len(b) < 2 || reservedAlias.MatchString(a) || !strings.ContainsFunc(a, unicode.IsLetter) {
 		a = fmt.Sprintf("u%d", n)
 	}
 	for base, i := a, 2; taken[a] != ""; i++ {
@@ -202,16 +202,31 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 	out := packed{users: map[string]string{}, refs: map[string]message{}, grounds: map[string][]string{}, cluster: map[string]int{},
 		lines: map[string]string{}, to: map[string]string{}}
 	alias := map[string]string{} // user ID -> alias
+	handles := map[string]string{}
+	for _, c := range p.clusters {
+		for _, m := range c.messages {
+			if m.handle != "" {
+				handles[m.authorID] = m.handle
+			}
+		}
+	}
 	user := func(id, name string) string {
 		if a, ok := alias[id]; ok {
 			return a
 		}
 		a := nameAlias(name, out.users, len(alias)+1)
 		alias[id], out.users[a] = a, id
+		// The name as shown and the username, for a message that calls
+		// them that: "william" for someone shown as Justitsministeriet.
+		var also []string
+		for _, n := range []string{clean(name, 32), clean(handles[id], 32)} {
+			if n != "" && !strings.EqualFold(n, a) && !slices.ContainsFunc(also, func(s string) bool { return strings.EqualFold(s, n) }) {
+				also = append(also, n)
+			}
+		}
 		entry := a
-		if n := clean(name, 32); n != a {
-			// The name as shown, for a message that spells it that way.
-			entry += " (" + n + ")"
+		if len(also) > 0 {
+			entry += " (" + strings.Join(also, ", ") + ")"
 		}
 		out.legend = append(out.legend, entry)
 		return a

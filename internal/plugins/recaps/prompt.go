@@ -9,8 +9,10 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/6586x57890143/merlin/internal/core"
+	"github.com/6586x57890143/merlin/internal/english"
 )
 
 const (
@@ -38,12 +40,13 @@ being right comes first:
 - "you", "he", "she" and "they" in a line point at somebody only when an answer or a mention shows who. if nothing shows it, write "someone" or leave it out.
 - tell what was said, not what it might mean. a joke, bait, irony or a threat made in jest is told as one ("joked that"), never as something that happened. a claim or accusation is told as who made it, never as fact.
 - never join separate conversations into one story, and never fill a gap with a guess: leave out what you can't tell.
+- one thing led to, answered or set off another only when a line shows it: "(to m9)", a mention, or a line that says so. lines one after the other in a busy channel are usually about different things. without that, tell them apart or leave the link out; never write "which led to", "in response" or "then" to join them.
 - every person a highlight names must be the author of, mentioned in, or answered by one of its refs. list in refs every message the highlight rests on, the most telling first.
 
 what goes in:
 - substance: news, announcements, decisions, plans, things made or shared, questions that got real answers, disagreements and how they ended, events, and moments the room clearly loved (many reactions, many replies).
 - one highlight per topic, however many channels it spread over. cover every topic several people took part in, the biggest first, before giving any one more words.
-- say who took part and what each of them said or did. write people only as their name from the list in braces, like {steve}; never a name that isn't listed.
+- say who took part and what each of them said or did. write people only as their name from the list in braces, like {steve}, every time; never a name that isn't listed.
 
 what stays out:
 - greetings, small talk, banter that went nowhere, and anything nobody took up, unless the room made a moment of it.
@@ -231,6 +234,21 @@ func tidy(s string, pk packed, named map[string]bool, n int) string {
 		// Not an alias here.
 		return t
 	})
+	// A bare name is a person too, under the same check, unless it is also
+	// a word: written bare it escaped the check, and a whole recap of bare
+	// names put words on whoever it liked.
+	s = bareWord.ReplaceAllStringFunc(s, func(t string) string {
+		w := strings.ToLower(t)
+		id, ok := pk.users[w]
+		if !ok || english.Words[w] || utf8.RuneCountInString(w) < 3 && !fallbackAlias.MatchString(w) {
+			return t
+		}
+		if named[id] {
+			return core.MentionUser(id)
+		}
+		return "someone"
+	})
+	s = collapseSomeone(s)
 	// A bare message ref is dropped. Only what really is one here: "m4" may
 	// be a rifle.
 	s = bareRe.ReplaceAllStringFunc(s, func(t string) string {
@@ -244,9 +262,34 @@ func tidy(s string, pk packed, named map[string]bool, n int) string {
 	s = strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))
 	s = strings.ReplaceAll(strings.ReplaceAll(s, " ,", ","), " .", ".")
 	if r := []rune(s); len(r) > n {
-		s = strings.TrimSpace(cutMention.ReplaceAllString(string(r[:n-3]), "")) + "..."
+		cut := string(r[:n-3])
+		// At the last whole sentence, if that keeps most of it: a recap cut
+		// mid-sentence read as if somebody had said the half.
+		if i := strings.LastIndex(cut, ". "); i > len(cut)/2 {
+			return cut[:i+1]
+		}
+		s = strings.TrimSpace(cutMention.ReplaceAllString(cut, "")) + "..."
 	}
 	return s
+}
+
+var (
+	// bareWord is a word that may be a bare name; a mention's digits are
+	// never one, since every name holds a letter.
+	bareWord = regexp.MustCompile(`[\p{L}\p{N}]+`)
+	// fallbackAlias is an alias that is no name, short or not.
+	fallbackAlias = regexp.MustCompile(`^u\d+$`)
+	// Runs of people the refs don't show read "someone, someone and
+	// someone"; they are others.
+	someoneList  = regexp.MustCompile(`\bsomeone(?:, someone)*,? and someone\b`)
+	someoneTail  = regexp.MustCompile(`(?:, someone)+,? and someone\b`)
+	someoneComma = regexp.MustCompile(`(?:, someone){2,}`)
+)
+
+func collapseSomeone(s string) string {
+	s = someoneList.ReplaceAllString(s, "others")
+	s = someoneTail.ReplaceAllString(s, " and others")
+	return someoneComma.ReplaceAllString(s, " and others")
 }
 
 // bareLink is a link without its scheme: an invite, anything at www., or a

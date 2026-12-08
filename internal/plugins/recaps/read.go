@@ -51,6 +51,9 @@ const (
 // posted.
 type message struct {
 	id, channelID, authorID, author string
+	// handle is the author's username, which members often call them by
+	// where it differs from the name shown.
+	handle string
 	at                              time.Time
 	text                            string
 	reactions, attachments          int
@@ -396,7 +399,7 @@ func transient(err error) bool {
 
 func toMessage(m discord.Message) message {
 	out := message{
-		id: m.ID.String(), channelID: m.ChannelID.String(), authorID: m.Author.ID.String(), author: m.Author.Username,
+		id: m.ID.String(), channelID: m.ChannelID.String(), authorID: m.Author.ID.String(), author: m.Author.Username, handle: m.Author.Username,
 		at: m.CreatedAt, text: m.Content, attachments: len(m.Attachments) + len(m.StickerItems),
 	}
 	if m.Author.GlobalName != nil && *m.Author.GlobalName != "" {

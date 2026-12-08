@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/rangetable"
+
+	wordlist "github.com/6586x57890143/merlin/internal/english"
 )
 
 // The free gate: which messages are worth asking a model about.
@@ -63,19 +65,19 @@ var functionWords = wordTable(map[string]string{
 	"id": `yang tidak ini itu saya kamu aku untuk dengan ada apa tapi juga sudah bisa nggak gak kenapa lagi
 		banget mau`,
 	"fil": `ng mga hindi ako ikaw siya naman lang kasi pero bakit ano opo yung niya nila`,
-	"ro": `și este sunt pentru că mai cu ce foarte acum asta vreau eu nu dar cum din`,
-	"hu": `nem hogy és egy az csak mert itt vagy ez azt én miért igen jó nagyon most`,
-	"cs": `není jsem že ale tak jak proč jen už jsou bych mám máš něco protože som nie prečo čo jsi`,
-	"hr": `nije što kako ali samo zašto ili imam znam ovo koji sada da sve nisam`,
-	"vi": `không là của và một những được cho tôi bạn người này có rất`,
-	"af": `ek nie het wat ons jy sal baie hierdie vir dit`,
-	"sq": `nuk është një dhe për kam çfarë unë`,
-	"lt": `yra kad aš tai kaip bet dabar labai`,
-	"et": `ei ja see ma sa mis kas aga olen väga`,
-	"ca": `amb però què això aquest són molt una`,
-	"sw": `hii sana nini kuwa hapana yangu kwa ndiyo`,
-	"cy": `mae dw i'n ddim beth sut rydw`,
-	"ga": `tá níl agus bhí conas cad`,
+	"ro":  `și este sunt pentru că mai cu ce foarte acum asta vreau eu nu dar cum din`,
+	"hu":  `nem hogy és egy az csak mert itt vagy ez azt én miért igen jó nagyon most`,
+	"cs":  `není jsem že ale tak jak proč jen už jsou bych mám máš něco protože som nie prečo čo jsi`,
+	"hr":  `nije što kako ali samo zašto ili imam znam ovo koji sada da sve nisam`,
+	"vi":  `không là của và một những được cho tôi bạn người này có rất`,
+	"af":  `ek nie het wat ons jy sal baie hierdie vir dit`,
+	"sq":  `nuk është një dhe për kam çfarë unë`,
+	"lt":  `yra kad aš tai kaip bet dabar labai`,
+	"et":  `ei ja see ma sa mis kas aga olen väga`,
+	"ca":  `amb però què això aquest són molt una`,
+	"sw":  `hii sana nini kuwa hapana yangu kwa ndiyo`,
+	"cy":  `mae dw i'n ddim beth sut rydw`,
+	"ga":  `tá níl agus bhí conas cad`,
 	// Languages members write in Latin letters though their own script is
 	// another (Finglish, Hinglish): no corpus has them, so these are by hand,
 	// less every word English or another table's English already has.
@@ -113,16 +115,10 @@ var englishWords = set(`the and you to that it for this with are be have not but
 	always something nothing anyone everyone lol lmao bro yeah gonna wanna ain't can't won't didn't doesn't
 	isn't that's what's he's she's you're they're we're i've i'll let's please thanks`)
 
-// vocabulary is the 40,000 commonest words of English, from SCOWL (its
-// licence is english.LICENSE), and slang is what people type that no word
-// list has. Regenerated from the wordlist-english npm package, sizes 10 to
-// 35: lowercase, letters only, and of the two-letter entries only the words.
-//
-//go:embed english.txt
-var vocabularyList string
-
+// vocabulary is the 40,000 commonest words of English (internal/english),
+// and slang is what people type that no word list has.
 var (
-	vocabulary = set(vocabularyList)
+	vocabulary = wordlist.Words
 	slang      = set(`lol lmao lmfao rofl bruh bro bros sis fam yo ya yall ayo nah naw yea yeah yep yup nope ok okay kk idk idc
 		idgaf tbh ngl imo imho fr frfr ong smh tf wtf wth stfu omg omfg btw brb afk gg ggs ez wp glhf irl dm dms lmk hmu
 		wyd wya wdym hbu tysm ty thx pls plz ppl smth smthn sth nvm rn atm asap fyi jk gn gm hru ik ikr ion ig iirc iykyk

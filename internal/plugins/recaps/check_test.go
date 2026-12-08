@@ -103,3 +103,35 @@ func TestACheckThatDropsEverythingIsNoQuietDay(t *testing.T) {
 		t.Fatalf("%s", body)
 	}
 }
+
+// A bare name is a person under the same check, unless it is also an
+// English word; runs of people the refs don't show are others; a clip ends
+// at a sentence.
+func TestBareNamesAreCheckedToo(t *testing.T) {
+	pk := packed{users: map[string]string{"munki": "11", "zoe": "12", "post": "13", "ket": "14", "baka": "15", "sun": "16"}}
+	named := map[string]bool{"11": true}
+	got := tidy("munki asked zoe, ket and baka about the post under the sun. Munki left", pk, named, 200)
+	if got != "<@11> asked others about the post under the sun. <@11> left" {
+		t.Fatalf("%q", got)
+	}
+	long := "first sentence here is long enough to keep. second one runs on and on past the end"
+	if got := tidy(long, pk, named, 60); got != "first sentence here is long enough to keep." {
+		t.Fatalf("%q", got)
+	}
+}
+
+// The legend names someone as shown and by username, where those differ
+// from their alias.
+func TestTheLegendCarriesUsernames(t *testing.T) {
+	a := msgAt("1", general, "1", "who is around tonight for a game", 30)
+	a.author, a.handle = "Justitsministeriet", "wjlliam"
+	b := msgAt("2", general, "2", "i am, william, give me ten minutes", 29)
+	c := msgAt("3", general, "1", "great, see you in the lobby then", 28)
+	for _, m := range []*message{&a, &b, &c} {
+		m.words, m.score = 8, 1
+	}
+	pk := pack(planFor([]message{a, b, c}, longWindow), nil, nil)
+	if !strings.Contains(pk.text, "people: justitsministeri (Justitsministeriet, wjlliam), user2") {
+		t.Fatalf("%s", pk.text)
+	}
+}

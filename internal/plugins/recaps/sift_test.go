@@ -214,8 +214,9 @@ func TestParseDropsWhatWasMadeUp(t *testing.T) {
 	if len(h.links) != 2 || h.links[0].id != "22" || h.links[1].id != "21" {
 		t.Errorf("links %+v", h.links)
 	}
-	// Bare is a word, left as written.
-	if r.highlights[1].title != "the m4 rifle" || r.highlights[1].body != "u1 liked it, u2 did not" {
+	// Bare, a person is still named, where the refs show them; u2 wrote
+	// none of them, so is not tied to it.
+	if r.highlights[1].title != "the m4 rifle" || r.highlights[1].body != "<@11> liked it, someone did not" {
 		t.Errorf("%+v", r.highlights[1])
 	}
 	if r, _ := parse(text, pk, 1); len(r.highlights) != 1 {
