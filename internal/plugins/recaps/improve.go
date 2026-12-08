@@ -376,18 +376,43 @@ func (p *Plugin) bookLearning(ctx context.Context, guildID string, cost float64)
 	}
 }
 
-const judgeRules = `you judge two recaps of the same discord conversations, a and b, written for members who were away. you are shown the conversations and both recaps.
+const judgeRules = `you judge two recaps of the same discord conversations, a and b, written for members who were away. you are shown the conversations, both recaps, and for each recap the lines its highlights cite with the lines around them. a line "m12 steve: text" was written by steve, and only steve.
 
-the better recap: says what actually happened and was talked about, accurately; covers what the room engaged with most; leaves out small talk and noise; groups by topic; reads plainly; is as long as what happened deserves. made-up content, or anything the conversations don't support, loses outright.
+first count each recap's errors, using the cited lines: a statement no line shows, a thing said or done put on someone other than the author of the line that shows it, a joke told as fact, or two things joined ("led to", "in response") that no answer or mention links. count each wrong statement once.
 
-answer which is better, or "same" if neither is clearly better, with one sentence why.`
+then say which is better on everything else: covers what the room engaged with most; leaves out small talk and noise; groups by topic; reads plainly; is as long as what happened deserves. answer "same" if neither is clearly better, with one sentence why.`
 
 var judgeSchema = map[string]any{
-	"type": "object", "additionalProperties": false, "required": []string{"better", "why"},
+	"type": "object", "additionalProperties": false, "required": []string{"a_errors", "b_errors", "better", "why"},
 	"properties": map[string]any{
-		"better": map[string]any{"type": "string", "enum": []string{"a", "b", "same"}},
-		"why":    map[string]any{"type": "string"},
+		"a_errors": map[string]any{"type": "integer"},
+		"b_errors": map[string]any{"type": "integer"},
+		"better":   map[string]any{"type": "string", "enum": []string{"a", "b", "same"}},
+		"why":      map[string]any{"type": "string"},
 	},
+}
+
+// verdict is the judge's answer as code reads it: fewer errors wins,
+// whatever the judge liked; its preference only breaks a tie. A judge asked
+// for one word leaned to the recap that read better, and a fluent recap
+// that made things up read better.
+func verdict(better string, aErrors, bErrors int) string {
+	switch {
+	case aErrors < bErrors:
+		return "a"
+	case bErrors < aErrors:
+		return "b"
+	}
+	return better
+}
+
+// cited is what a judge is shown of what one answer cites: the check's own
+// evidence, or nothing for an answer with no highlights.
+func cited(text string, pk packed) string {
+	if e, ok := evidence(text, pk); ok {
+		return e
+	}
+	return "(no highlights)"
 }
 
 // tournament writes the window again with the candidate notes and has a
@@ -431,23 +456,34 @@ func (p *Plugin) tournament(ctx context.Context, guildID string, cfg Config, o *
 	// The judge reads each as it would be posted, not the raw answers: what
 	// parse or the check drops never reaches a reader, so it can't win.
 	// Which is a is a coin's toss: a judge leans to what it reads first.
+	// Each side comes with what it cites, so the judge can check a name
+	// against a few lines instead of the whole day.
 	first, second, rivalFirst := judged(cr, pk), judged(rr, pk), p.coin()
+	firstCites, secondCites := cited(champ, pk), cited(rival.Text, pk)
 	if rivalFirst {
 		first, second = second, first
+		firstCites, secondCites = secondCites, firstCites
 	}
 	j, err := p.engine.Ask(ctx, guildID, core.Prompt{
-		System: judgeRules, User: "the conversations:\n" + pk.text + "\n\nrecap a:\n" + first + "\n\nrecap b:\n" + second,
+		System: judgeRules, User: "the conversations:\n" + pk.text + "\n\nrecap a:\n" + first + "\n\nrecap b:\n" + second +
+			"\n\nwhat recap a cites:\n" + firstCites + "\n\nwhat recap b cites:\n" + secondCites,
 		SchemaName: "verdict", Schema: judgeSchema, MaxTokens: learnTokens, Timeout: callTimeout, Reserve: learnReserve, Brief: true,
 	})
 	o.cost, o.learning = o.cost+j.Cost, o.learning+j.Cost
 	if err != nil {
 		return champ
 	}
-	var v struct{ Better, Why string }
-	if err := json.Unmarshal([]byte(j.Text), &v); err != nil {
+	var v struct {
+		Better, Why string
+		A           *int `json:"a_errors"`
+		B           *int `json:"b_errors"`
+	}
+	// A verdict without both counts is no verdict.
+	if err := json.Unmarshal([]byte(j.Text), &v); err != nil || v.A == nil || v.B == nil {
 		return champ
 	}
-	won := (v.Better == "a" && rivalFirst) || (v.Better == "b" && !rivalFirst)
+	better := verdict(v.Better, *v.A, *v.B)
+	won := (better == "a" && rivalFirst) || (better == "b" && !rivalFirst)
 	applied, err := p.store.Settle(context.WithoutCancel(ctx), guildID, cfg.Candidate, won, now)
 	if err != nil || !applied {
 		// Reset or replaced meanwhile: nothing was decided, nothing to log.

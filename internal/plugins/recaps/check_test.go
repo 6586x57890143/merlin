@@ -72,6 +72,9 @@ func TestTheCheckCorrectsTheAnswer(t *testing.T) {
 	if body := w.All(); !strings.Contains(body, "said a hotfix lands on friday") || strings.Contains(body, "announced") {
 		t.Fatalf("the checked answer was not posted:\n%s", body)
 	}
+	if !strings.Contains(r.audit.all(), `check="rewrote 1 of 1, dropped 0"`) {
+		t.Errorf("the audit does not say what the check did: %s", r.audit.all())
+	}
 	if len(r.store.runs) != 1 || r.store.runs[0].Cost != 2*r.engine.cost {
 		t.Errorf("the check's cost was not booked: %+v", r.store.runs)
 	}
@@ -86,6 +89,9 @@ func TestTheCheckCorrectsTheAnswer(t *testing.T) {
 		r.engine.checked = checked
 		if body := r.show(t, member).All(); !strings.Contains(body, "said a hotfix lands") {
 			t.Fatalf("the answer was lost:\n%s", body)
+		}
+		if !strings.Contains(r.audit.all(), `check="not run"`) {
+			t.Errorf("%s", r.audit.all())
 		}
 	}
 }

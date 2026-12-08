@@ -41,6 +41,9 @@ type outcome struct {
 	// check, for teaching once the recap is posted.
 	pk      packed
 	written recap
+	// check is what the check did, for the audit: "not run", or how many
+	// highlights it rewrote and dropped. Counts only, never text.
+	check string
 }
 
 // compose reads the window, as far as whoever reads dest may see it, sifts
@@ -80,10 +83,12 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 		return err
 	}
 	o.written = written
-	r, err := parse(p.check(ctx, guildID, o, pk, text), pk, o.plan.tier.highlights)
+	checked, ran := p.check(ctx, guildID, o, pk, text)
+	r, err := parse(checked, pk, o.plan.tier.highlights)
 	if err != nil {
 		return err
 	}
+	o.check = checkSummary(written, r, ran)
 	if o.recap, err = p.publishable(ctx, guildID, r); err != nil {
 		return err
 	}
@@ -162,9 +167,9 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		p.asked(ix.GuildID, ix.UserID)
 	}
 	p.record(ctx, ix.GuildID, core.ActorSystem, "recaps.posted", "", fmt.Sprintf(
-		"channel=%s window=%q tier=%q read=%d kept=%d sent=%d highlights=%d cost=%q asked_by=%s message=%q",
+		"channel=%s window=%q tier=%q read=%d kept=%d sent=%d highlights=%d check=%q cost=%q asked_by=%s message=%q",
 		core.MentionChannel(ix.ChannelID), windowName(o.plan.window), o.plan.tier.name, o.read, o.plan.kept, o.sent,
-		len(o.recap.highlights), dollars(o.cost), core.MentionUser(ix.UserID),
+		len(o.recap.highlights), o.check, dollars(o.cost), core.MentionUser(ix.UserID),
 		"[recap]("+core.MessageLink(ix.GuildID, ix.ChannelID, id)+")"))
 }
 
