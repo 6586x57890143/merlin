@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -187,13 +188,13 @@ func parse(text string, pk packed, limit int) (recap, error) {
 	}
 	r := recap{offered: len(a.Highlights)}
 	// The headline may name whoever a posted highlight may.
-	anyone := map[string]bool{}
+	anyone, anyoneNear := map[string]bool{}, map[string]bool{}
 	for _, h := range a.Highlights {
 		if len(r.highlights) == limit {
 			break
 		}
 		// Who this highlight may name: the people its refs show taking part.
-		named := map[string]bool{}
+		named, near := map[string]bool{}, map[string]bool{}
 		var links []message
 		seen := map[string]bool{}
 		for _, raw := range h.Refs {
@@ -212,11 +213,12 @@ func parse(text string, pk packed, limit int) (recap, error) {
 			for _, id := range pk.grounds[ref] {
 				named[id] = true
 			}
+			maps.Copy(near, pk.near[pk.cluster[m.id]])
 			if len(links) < 3 {
 				links = append(links, m)
 			}
 		}
-		out := highlight{title: tidy(h.Title, pk, named, titleMax), body: tidy(h.Body, pk, named, bodyMax), links: links}
+		out := highlight{title: tidyFor(h.Title, pk, named, near, false, titleMax), body: tidyFor(h.Body, pk, named, near, false, bodyMax), links: links}
 		// A highlight resting on nothing that was said is not one.
 		if len(out.links) == 0 {
 			r.unlinked++
@@ -224,9 +226,11 @@ func parse(text string, pk packed, limit int) (recap, error) {
 		if out.title != "" && out.body != "" && len(out.links) > 0 {
 			r.highlights = append(r.highlights, out)
 			maps.Copy(anyone, named)
+			maps.Copy(anyoneNear, near)
 		}
 	}
-	if r.headline = tidy(a.Headline, pk, anyone, titleMax*2); r.headline == "" {
+	// The headline names people plainly: a line of links read as clutter.
+	if r.headline = tidyFor(a.Headline, pk, anyone, anyoneNear, true, titleMax*2); r.headline == "" {
 		return recap{}, errEmpty
 	}
 	return r, nil
@@ -240,6 +244,30 @@ func parse(text string, pk packed, limit int) (recap, error) {
 // last, and a mention the clip cut through is dropped whole: clipping an
 // alias first could leave "{u1" of "{u12}" to be read as somebody else.
 func tidy(s string, pk packed, named map[string]bool, n int) string {
+	return tidyFor(s, pk, named, nil, false, n)
+}
+
+// tidyFor is tidy where near is who else took part in the conversations
+// the text rests on, named plainly rather than as "someone" (a recap full
+// of "someone's stream" told nobody anything), and plain names everyone,
+// cited or not, without a mention.
+func tidyFor(s string, pk packed, named, near map[string]bool, plain bool, n int) string {
+	// People go in as placeholders, filled in last, so a name that holds
+	// another's alias or a ref is never read again.
+	var put []string
+	person := func(id string) string {
+		var out string
+		switch {
+		case named[id] && !plain:
+			out = core.MentionUser(id)
+		case named[id] || near[id]:
+			out = pk.shown(id)
+		default:
+			return "someone"
+		}
+		put = append(put, out)
+		return fmt.Sprintf("\uE000%d\uE001", len(put)-1)
+	}
 	s = mdLink.ReplaceAllString(s, "$1")
 	s = strings.Map(noEmoji, linkRe.ReplaceAllString(tokenRe.ReplaceAllString(s, ""), ""))
 	s = bareLink.ReplaceAllString(s, "")
@@ -250,11 +278,10 @@ func tidy(s string, pk packed, named map[string]bool, n int) string {
 		g := personRe.FindStringSubmatch(t)
 		id, ok := pk.users[strings.ToLower(g[1]+g[2])]
 		switch {
-		case ok && named[id]:
-			return core.MentionUser(id)
-		case ok || strings.Contains(t, "{"):
-			// Somebody the cited messages don't show taking part, or an alias
-			// made up.
+		case ok:
+			return person(id)
+		case strings.Contains(t, "{"):
+			// An alias made up.
 			return "someone"
 		}
 		// Not an alias here.
@@ -269,10 +296,7 @@ func tidy(s string, pk packed, named map[string]bool, n int) string {
 		if !ok || english.Words[w] || utf8.RuneCountInString(w) < 3 && !fallbackAlias.MatchString(w) {
 			return t
 		}
-		if named[id] {
-			return core.MentionUser(id)
-		}
-		return "someone"
+		return person(id)
 	})
 	s = collapseSomeone(s)
 	// A bare message ref is dropped. Only what really is one here: "m4" may
@@ -287,6 +311,10 @@ func tidy(s string, pk packed, named map[string]bool, n int) string {
 	s = strings.NewReplacer("{", "", "}", "").Replace(s)
 	s = strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))
 	s = strings.ReplaceAll(strings.ReplaceAll(s, " ,", ","), " .", ".")
+	s = placeholder.ReplaceAllStringFunc(s, func(t string) string {
+		i, _ := strconv.Atoi(strings.Trim(t, "\uE000\uE001"))
+		return put[i]
+	})
 	if r := []rune(s); len(r) > n {
 		cut := string(r[:n-3])
 		// At the last whole sentence, if that keeps most of it: a recap cut
@@ -300,6 +328,8 @@ func tidy(s string, pk packed, named map[string]bool, n int) string {
 }
 
 var (
+	// placeholder is a person tidy has placed, to be filled in.
+	placeholder = regexp.MustCompile(`\x{E000}\d+\x{E001}`)
 	// bareWord is a word that may be a bare name; a mention's digits are
 	// never one, since every name holds a letter.
 	bareWord = regexp.MustCompile(`[\p{L}\p{N}]+`)
