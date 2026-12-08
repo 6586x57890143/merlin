@@ -132,6 +132,23 @@ type recap struct {
 	highlights []highlight
 	// offered is how many highlights the model wrote, before any was dropped.
 	offered int
+	// unlinked is how many cited no message that was sent, and unread a few
+	// refs that weren't one, clipped: model output, for the log when nothing
+	// could be posted.
+	unlinked int
+	unread   []string
+}
+
+// refRe is a message ref however a model writes it: "m12", "{m12}",
+// "m12 steve", "[m12]", or the number alone.
+var refRe = regexp.MustCompile(`(?i)\bm?(\d+)\b`)
+
+// refOf is ref as the ref it names, or "" for none.
+func refOf(ref string) string {
+	if g := refRe.FindStringSubmatch(ref); g != nil {
+		return "m" + g[1]
+	}
+	return ""
 }
 
 var (
@@ -179,10 +196,16 @@ func parse(text string, pk packed, limit int) (recap, error) {
 		named := map[string]bool{}
 		var links []message
 		seen := map[string]bool{}
-		for _, ref := range h.Refs {
-			ref = strings.Trim(ref, "{} ")
+		for _, raw := range h.Refs {
+			ref := refOf(raw)
 			m, ok := pk.refs[ref]
-			if !ok || seen[m.id] {
+			if !ok {
+				if len(r.unread) < 5 {
+					r.unread = append(r.unread, clipRunes(raw, 16))
+				}
+				continue
+			}
+			if seen[m.id] {
 				continue
 			}
 			seen[m.id] = true
@@ -195,6 +218,9 @@ func parse(text string, pk packed, limit int) (recap, error) {
 		}
 		out := highlight{title: tidy(h.Title, pk, named, titleMax), body: tidy(h.Body, pk, named, bodyMax), links: links}
 		// A highlight resting on nothing that was said is not one.
+		if len(out.links) == 0 {
+			r.unlinked++
+		}
 		if out.title != "" && out.body != "" && len(out.links) > 0 {
 			r.highlights = append(r.highlights, out)
 			maps.Copy(anyone, named)

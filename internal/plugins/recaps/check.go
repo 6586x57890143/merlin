@@ -102,7 +102,7 @@ func evidence(text string, pk packed) (string, bool) {
 		fmt.Fprintf(&b, "\n# highlight %d\ntitle: %s\nbody: %s\nrefs: %s\nmessages:\n", i+1, h.Title, h.Body, strings.Join(h.Refs, ", "))
 		show := map[int]bool{}
 		for _, ref := range h.Refs {
-			n, ok := refNumber(strings.Trim(ref, "{} "), pk)
+			n, ok := refNumber(refOf(ref), pk)
 			if !ok {
 				continue
 			}

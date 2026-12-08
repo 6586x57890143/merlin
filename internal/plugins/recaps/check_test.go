@@ -141,3 +141,12 @@ func TestTheLegendCarriesUsernames(t *testing.T) {
 		t.Fatalf("%s", pk.text)
 	}
 }
+
+// A ref is read however a model writes it.
+func TestRefOf(t *testing.T) {
+	for in, want := range map[string]string{"m12": "m12", "{m12}": "m12", "M12 steve": "m12", "[m3]": "m3", "7": "m7", "steve": ""} {
+		if got := refOf(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
