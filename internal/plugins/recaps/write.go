@@ -73,18 +73,24 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	if _, err := parse(text, pk, o.plan.tier.highlights); err == nil && p.due(ctx, guildID, cfg) {
 		text = p.tournament(ctx, guildID, cfg, o, pk, text)
 	}
-	r, err := parse(text, pk, o.plan.tier.highlights)
+	// What the writer wrote is what it mentioned, for teaching: a topic the
+	// check dropped was still one it saw.
+	written, err := parse(text, pk, o.plan.tier.highlights)
 	if err != nil {
 		return err
 	}
-	o.written = r
+	o.written = written
+	r, err := parse(p.check(ctx, guildID, o, pk, text), pk, o.plan.tier.highlights)
+	if err != nil {
+		return err
+	}
 	if o.recap, err = p.publishable(ctx, guildID, r); err != nil {
 		return err
 	}
 	// Nothing left to post is a quiet day only if the model said so of a
-	// window read to the end; if it wrote highlights and none survived, or
-	// the read was cut, it is a failed recap.
-	if len(o.recap.highlights) == 0 && (o.recap.offered > 0 || o.partial) {
+	// window read to the end; if it wrote highlights and none survived, the
+	// check included, or the read was cut, it is a failed recap.
+	if len(o.recap.highlights) == 0 && (o.recap.offered > 0 || written.offered > 0 || o.partial) {
 		return errUnusable
 	}
 	o.pk = pk

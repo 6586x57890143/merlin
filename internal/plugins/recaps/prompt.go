@@ -27,13 +27,14 @@ const (
 const rules = `you write the recap of a discord server: what happened while members were away, who was involved, and how it went. below is what was said, grouped by channel and stretch of time.
 
 how to read it:
-- people are u1, u2 and messages m1, m2. a line "m12 u3: text" is message m12, written by u3.
-- "(to m9)" means the line answers m9. "(to u4: "...")" means it answers an earlier message by u4 that is not shown, quoted in part. "(to someone)" answers someone not listed.
+- people go by their names as listed, and messages by m1, m2. a line "m12 steve: text" is message m12, written by steve, and only steve.
+- "(to m9)" means the line answers m9. "(to kiwi: "...")" means it answers an earlier message by kiwi that is not shown, quoted in part. "(to someone)" answers someone not listed.
+- "(12 not shown)" is twelve messages left out between two lines. never guess what they said, and never read the lines either side of it as one exchange.
 - "[+5]" is the most reactions of one kind, "[img]" a picture or file. lines joined by " / " are one person's messages in a row.
 - a busy channel holds several conversations at once, interleaved. follow the answers and the names to tell them apart: two lines next to each other are not about the same thing unless they show it.
 
 being right comes first:
-- who did or said something is the author of the line that shows it. a name inside a line is who it is about, not who wrote it.
+- who did or said something is the author of the line that shows it: the name before the colon. a name inside a line is who it is about or who is spoken to, never who wrote it. before you write that someone said or did a thing, find the line and check whose name is before its colon.
 - "you", "he", "she" and "they" in a line point at somebody only when an answer or a mention shows who. if nothing shows it, write "someone" or leave it out.
 - tell what was said, not what it might mean. a joke, bait, irony or a threat made in jest is told as one ("joked that"), never as something that happened. a claim or accusation is told as who made it, never as fact.
 - never join separate conversations into one story, and never fill a gap with a guess: leave out what you can't tell.
@@ -42,7 +43,7 @@ being right comes first:
 what goes in:
 - substance: news, announcements, decisions, plans, things made or shared, questions that got real answers, disagreements and how they ended, events, and moments the room clearly loved (many reactions, many replies).
 - one highlight per topic, however many channels it spread over. cover every topic several people took part in, the biggest first, before giving any one more words.
-- say who took part and what each of them said or did. write people only as {u3}, braces included, from the list; never a name, never someone who isn't listed.
+- say who took part and what each of them said or did. write people only as their name from the list in braces, like {steve}; never a name that isn't listed.
 
 what stays out:
 - greetings, small talk, banter that went nowhere, and anything nobody took up, unless the room made a moment of it.
@@ -132,9 +133,9 @@ type recap struct {
 
 var (
 	// personRe is a person as the model writes them: in braces as asked, or
-	// bare or after an @ as models often do anyway. Bare, it was dropped,
-	// which left sentences with nobody doing anything.
-	personRe = regexp.MustCompile(`@?\{?\b(u\d+)\b\}?`)
+	// after an @ as models often do anyway. A bare name is left as written:
+	// it is a word as often as a name.
+	personRe = regexp.MustCompile(`@?\{([\p{L}\p{N}]+)\}|@([\p{L}\p{N}]+)`)
 	// refsRe is a list of message refs in brackets, which means nothing to
 	// a reader, and bareRe an alias written without its braces.
 	refsRe = regexp.MustCompile(`\s*[(\[]\s*m\d+(?:\s*[,;/ ]\s*(?:and\s+)?m\d+)*\s*[)\]]`)
@@ -217,7 +218,8 @@ func tidy(s string, pk packed, named map[string]bool, n int) string {
 	s = strings.TrimSpace(spaceRe.ReplaceAllString(punctuation.Replace(s), " "))
 	s = markdown.Replace(s)
 	s = personRe.ReplaceAllStringFunc(s, func(t string) string {
-		id, ok := pk.users[personRe.FindStringSubmatch(t)[1]]
+		g := personRe.FindStringSubmatch(t)
+		id, ok := pk.users[strings.ToLower(g[1]+g[2])]
 		switch {
 		case ok && named[id]:
 			return core.MentionUser(id)

@@ -141,11 +141,22 @@ type fakeEngine struct {
 	outs   []string
 	skip   bool
 	taught map[string]bool
+	// The check (check.go) is counted apart. Unless checked is set it
+	// fails, free, so the answer as written stands.
+	checks  []core.Prompt
+	checked *string
 }
 
 func (e *fakeEngine) Ask(_ context.Context, _ string, q core.Prompt) (core.Answer, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if q.System == checkRules {
+		e.checks = append(e.checks, q)
+		if e.checked == nil {
+			return core.Answer{}, errors.New("no check here")
+		}
+		return core.Answer{Text: *e.checked, Cost: e.cost}, nil
+	}
 	e.prompts = append(e.prompts, q)
 	out := e.out
 	if len(e.outs) > 0 {
@@ -390,7 +401,7 @@ func good(refs ...string) string {
 		"headline": "a patch argument and a friday hotfix",
 		"highlights": []map[string]any{{
 			"title": "the patch split the room",
-			"body":  "{u1} asked about the new build " + string(rune(0x2014)) + " {u2} liked the spawns, {u3} said timing broke (m2). {u9} also.",
+			"body":  "{user1} asked about the new build " + string(rune(0x2014)) + " {User2} liked the spawns, {user3} said timing broke (m2). {user9} also.",
 			"refs":  refs,
 		}},
 	})
@@ -431,7 +442,7 @@ func TestARecapIsPostedWithItsCost(t *testing.T) {
 	if r.history.read(staff) || r.history.read(left) || r.history.read(art) {
 		t.Fatalf("read %v; only general should have been", r.history.asked)
 	}
-	if !strings.Contains(sent, "season") || !strings.Contains(sent, "u1 user1") {
+	if !strings.Contains(sent, "season") || !strings.Contains(sent, "people: user1, user2") {
 		t.Fatalf("the conversation is missing:\n%s", sent)
 	}
 	body := w.All()

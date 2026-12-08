@@ -77,13 +77,12 @@ func TestNothingUsableIsAFailure(t *testing.T) {
 	}
 }
 
-// A person is named however the model wrote them, braced, bare or after an
-// @, but only where what the highlight cites shows them taking part: models
-// drop the braces, and dropping the person with them left sentences with
-// nobody in them. Message refs are dropped; what is no alias here stays.
+// A person is named braced or after an @, but only where what the
+// highlight cites shows them taking part. Message refs are dropped; what is
+// no alias here, or bare, stays as written: a name is a word as often.
 func TestPeopleAreNamedOnlyWhereTheRefsShowThem(t *testing.T) {
 	got := tidy("{u1} argued with @u2 over (m1, m2) and u1's u9 reunion", packedFor(), map[string]bool{"11": true}, 200)
-	if got != "<@11> argued with someone over and <@11>'s u9 reunion" {
+	if got != "<@11> argued with someone over and u1's u9 reunion" {
 		t.Fatalf("%q", got)
 	}
 }

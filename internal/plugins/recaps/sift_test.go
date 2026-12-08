@@ -214,9 +214,8 @@ func TestParseDropsWhatWasMadeUp(t *testing.T) {
 	if len(h.links) != 2 || h.links[0].id != "22" || h.links[1].id != "21" {
 		t.Errorf("links %+v", h.links)
 	}
-	// Bare, a person is still named, where the refs show them; u2 wrote
-	// none of them, so is not tied to it.
-	if r.highlights[1].title != "the m4 rifle" || r.highlights[1].body != "<@11> liked it, someone did not" {
+	// Bare is a word, left as written.
+	if r.highlights[1].title != "the m4 rifle" || r.highlights[1].body != "u1 liked it, u2 did not" {
 		t.Errorf("%+v", r.highlights[1])
 	}
 	if r, _ := parse(text, pk, 1); len(r.highlights) != 1 {
@@ -433,7 +432,7 @@ func TestPackSendsNoIDs(t *testing.T) {
 	if strings.ContainsAny(pk.text, "<>") || strings.Contains(pk.text, "2002") || strings.Contains(pk.text, "9999") {
 		t.Fatalf("IDs reached the model:\n%s", pk.text)
 	}
-	if !strings.Contains(pk.text, "u2 builder") || !strings.Contains(pk.text, "#general @role :pog:") || !strings.Contains(pk.text, "someone and u2") {
+	if !strings.Contains(pk.text, "people: user1, builder,") || !strings.Contains(pk.text, "#general @role :pog:") || !strings.Contains(pk.text, "someone and builder") {
 		t.Fatalf("%s", pk.text)
 	}
 }
