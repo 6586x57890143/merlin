@@ -25,9 +25,9 @@ func TestARepliesSaysWhomItAnswers(t *testing.T) {
 	}
 	pk := pack(planFor([]message{q, a, b, c}, longWindow), nil, []string{"7777"})
 	for _, want := range []string{
-		"u2: no, they were unbanned this morning (to m1)",
-		`u3: you are wrong about that and you know it (to u4: "the patch was fine actually")`,
-		"u5: agree with you on that point honestly (to someone)",
+		"m2 user2: no, they were unbanned this morning (to m1)",
+		`m3 user3: you are wrong about that and you know it (to user4: "the patch was fine actually")`,
+		"m4 user5: agree with you on that point honestly (to someone)",
 	} {
 		if !strings.Contains(pk.text, want) {
 			t.Errorf("missing %q in\n%s", want, pk.text)

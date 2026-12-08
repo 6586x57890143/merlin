@@ -41,6 +41,9 @@ type outcome struct {
 	// check, for teaching once the recap is posted.
 	pk      packed
 	written recap
+	// check is what the check did, for the audit: "not run", or how many
+	// highlights it rewrote and dropped. Counts only, never text.
+	check string
 }
 
 // compose reads the window, as far as whoever reads dest may see it, sifts
@@ -73,18 +76,26 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	if _, err := parse(text, pk, o.plan.tier.highlights); err == nil && p.due(ctx, guildID, cfg) {
 		text = p.tournament(ctx, guildID, cfg, o, pk, text)
 	}
-	r, err := parse(text, pk, o.plan.tier.highlights)
+	// What the writer wrote is what it mentioned, for teaching: a topic the
+	// check dropped was still one it saw.
+	written, err := parse(text, pk, o.plan.tier.highlights)
 	if err != nil {
 		return err
 	}
-	o.written = r
+	o.written = written
+	checked, ran := p.check(ctx, guildID, o, pk, text)
+	r, err := parse(checked, pk, o.plan.tier.highlights)
+	if err != nil {
+		return err
+	}
+	o.check = checkSummary(written, r, ran)
 	if o.recap, err = p.publishable(ctx, guildID, r); err != nil {
 		return err
 	}
 	// Nothing left to post is a quiet day only if the model said so of a
-	// window read to the end; if it wrote highlights and none survived, or
-	// the read was cut, it is a failed recap.
-	if len(o.recap.highlights) == 0 && (o.recap.offered > 0 || o.partial) {
+	// window read to the end; if it wrote highlights and none survived, the
+	// check included, or the read was cut, it is a failed recap.
+	if len(o.recap.highlights) == 0 && (o.recap.offered > 0 || written.offered > 0 || o.partial) {
 		return errUnusable
 	}
 	o.pk = pk
@@ -156,9 +167,9 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		p.asked(ix.GuildID, ix.UserID)
 	}
 	p.record(ctx, ix.GuildID, core.ActorSystem, "recaps.posted", "", fmt.Sprintf(
-		"channel=%s window=%q tier=%q read=%d kept=%d sent=%d highlights=%d cost=%q asked_by=%s message=%q",
+		"channel=%s window=%q tier=%q read=%d kept=%d sent=%d highlights=%d check=%q cost=%q asked_by=%s message=%q",
 		core.MentionChannel(ix.ChannelID), windowName(o.plan.window), o.plan.tier.name, o.read, o.plan.kept, o.sent,
-		len(o.recap.highlights), dollars(o.cost), core.MentionUser(ix.UserID),
+		len(o.recap.highlights), o.check, dollars(o.cost), core.MentionUser(ix.UserID),
 		"[recap]("+core.MessageLink(ix.GuildID, ix.ChannelID, id)+")"))
 }
 

@@ -259,9 +259,13 @@ func TestNotesAreChecked(t *testing.T) {
 	}
 }
 
-func verdictJSON(better string) string {
-	b, _ := json.Marshal(map[string]any{"better": better, "why": "it says what happened"})
-	return string(b)
+func verdictJSON(better string, errs ...int) string {
+	a, b := 0, 0
+	if len(errs) == 2 {
+		a, b = errs[0], errs[1]
+	}
+	out, _ := json.Marshal(map[string]any{"a_errors": a, "b_errors": b, "better": better, "why": "it says what happened"})
+	return string(out)
 }
 
 // The tournament: the candidate writes the same window, a blind judge picks,
@@ -273,11 +277,15 @@ func TestTheTournament(t *testing.T) {
 		rivalFirst bool
 		better     string
 		won        bool
+		errs       []int
 	}{
-		{"rival read first and picked", true, "a", true},
-		{"rival read second and picked", false, "b", true},
-		{"champion picked", false, "a", false},
-		{"a tie keeps the champion", true, "same", false},
+		{"rival read first and picked", true, "a", true, nil},
+		{"rival read second and picked", false, "b", true, nil},
+		{"champion picked", false, "a", false, nil},
+		{"a tie keeps the champion", true, "same", false, nil},
+		// Fewer errors wins whatever the judge liked.
+		{"the rival made fewer errors", true, "b", true, []int{0, 2}},
+		{"the champion made fewer errors", false, "b", false, []int{1, 3}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
@@ -287,7 +295,7 @@ func TestTheTournament(t *testing.T) {
 			r.p.coin = func() bool { return c.rivalFirst }
 			champ := good("m1")
 			rival := strings.Replace(good("m3"), "the patch split the room", "the rival highlight", 1)
-			r.engine.outs = []string{champ, rival, verdictJSON(c.better)}
+			r.engine.outs = []string{champ, rival, verdictJSON(c.better, c.errs...)}
 			w := r.show(t, member)
 			if r.engine.asked() != 3 {
 				t.Fatalf("asked %d", r.engine.asked())
@@ -296,6 +304,9 @@ func TestTheTournament(t *testing.T) {
 				t.Fatal("the two recaps were not written with their own notes")
 			}
 			judge := r.engine.prompts[2].User
+			if !strings.Contains(judge, "what recap a cites:") || !strings.Contains(judge, "m1 user1:") {
+				t.Fatalf("the judge was not shown what each side cites:\n%s", judge)
+			}
 			first := strings.Index(judge, "the rival") < strings.Index(judge, "the patch split")
 			if first != c.rivalFirst {
 				t.Fatal("the order is not the coin's")

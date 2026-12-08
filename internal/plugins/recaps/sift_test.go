@@ -433,7 +433,7 @@ func TestPackSendsNoIDs(t *testing.T) {
 	if strings.ContainsAny(pk.text, "<>") || strings.Contains(pk.text, "2002") || strings.Contains(pk.text, "9999") {
 		t.Fatalf("IDs reached the model:\n%s", pk.text)
 	}
-	if !strings.Contains(pk.text, "u2 builder") || !strings.Contains(pk.text, "#general @role :pog:") || !strings.Contains(pk.text, "someone and u2") {
+	if !strings.Contains(pk.text, "people: user1, builder,") || !strings.Contains(pk.text, "#general @role :pog:") || !strings.Contains(pk.text, "someone and builder") {
 		t.Fatalf("%s", pk.text)
 	}
 }

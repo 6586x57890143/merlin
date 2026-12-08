@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -25,9 +26,9 @@ const (
 	lineMax = 280
 	// joinWithin folds one author's run of messages into one line.
 	joinWithin = 3 * time.Minute
-	// lineOverhead is what a line carries besides its words: "m123 u45: ",
+	// lineOverhead is what a line carries besides its words: "m123 somebodyslong: ",
 	// " [+12]", " [img]", " (to m99)".
-	lineOverhead = 40
+	lineOverhead = 50
 	// quoteMax is how much of an unsent reply target a line quotes.
 	quoteMax = 80
 )
@@ -155,21 +156,79 @@ type packed struct {
 	legend []string
 	// cluster is the conversation each sent message was in, by message ID.
 	cluster map[string]int
+	// lines are the lines as sent, by ref, and to is the ref each answers,
+	// for the check of an answer against what it cites (check.go).
+	lines map[string]string
+	to    map[string]string
 }
+
+// nameAlias is how a model reads someone: their name, lowercased, in letters
+// and digits only, so a member who says "steve" in a message and the lines
+// steve wrote read alike. An opaque u37 was told apart from u73 across
+// hundreds of lines by a legend at the top, and models put words on the
+// wrong one. A name with nothing usable, or one that reads as a ref, is
+// u and its number; a taken one gets a number.
+func nameAlias(name string, taken map[string]string, n int) string {
+	var b []rune
+	for _, r := range strings.ToLower(name) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b = append(b, r)
+		}
+		if len(b) == aliasMax {
+			break
+		}
+	}
+	a := string(b)
+	if len(b) < 2 || reservedAlias.MatchString(a) || !strings.ContainsFunc(a, unicode.IsLetter) {
+		a = fmt.Sprintf("u%d", n)
+	}
+	for base, i := a, 2; taken[a] != ""; i++ {
+		a = fmt.Sprintf("%s%d", base, i)
+	}
+	return a
+}
+
+// aliasMax is the longest alias, in runes.
+const aliasMax = 16
+
+// reservedAlias is what a name may not be: a message ref, a fallback alias,
+// or a word the prompt gives a meaning.
+var reservedAlias = regexp.MustCompile(`^(?:[um]\d+|someone|img|role)$`)
 
 // pack writes p's conversations into the tier's room, heaviest first, each
 // given room by its weight. Inside one, the messages that matter most are
 // kept, in the order they were said.
 func pack(p plan, names map[string]string, optedOut []string) packed {
-	out := packed{users: map[string]string{}, refs: map[string]message{}, grounds: map[string][]string{}, cluster: map[string]int{}}
+	out := packed{users: map[string]string{}, refs: map[string]message{}, grounds: map[string][]string{}, cluster: map[string]int{},
+		lines: map[string]string{}, to: map[string]string{}}
 	alias := map[string]string{} // user ID -> alias
+	handles := map[string]string{}
+	for _, c := range p.clusters {
+		for _, m := range c.messages {
+			if m.handle != "" {
+				handles[m.authorID] = m.handle
+			}
+		}
+	}
 	user := func(id, name string) string {
 		if a, ok := alias[id]; ok {
 			return a
 		}
-		a := fmt.Sprintf("u%d", len(alias)+1)
+		a := nameAlias(name, out.users, len(alias)+1)
 		alias[id], out.users[a] = a, id
-		out.legend = append(out.legend, a+" "+clean(name, 32))
+		// The name as shown and the username, for a message that calls
+		// them that: "william" for someone shown as Justitsministeriet.
+		var also []string
+		for _, n := range []string{clean(name, 32), clean(handles[id], 32)} {
+			if n != "" && !strings.EqualFold(n, a) && !slices.ContainsFunc(also, func(s string) bool { return strings.EqualFold(s, n) }) {
+				also = append(also, n)
+			}
+		}
+		entry := a
+		if len(also) > 0 {
+			entry += " (" + strings.Join(also, ", ") + ")"
+		}
+		out.legend = append(out.legend, entry)
 		return a
 	}
 	var total float64
@@ -195,10 +254,20 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 		room -= len(head)
 		ref := map[string]string{} // message ID -> alias
 		mentioned := map[string]string{}
-		for _, m := range c.messages {
+		pos := make(map[string]int, len(c.messages))
+		for i, m := range c.messages {
 			maps.Copy(mentioned, m.mentions)
+			pos[m.id] = i
 		}
+		next := 0 // the first message of c not yet written or marked
 		for _, l := range lines {
+			// What was left out between two lines is marked, so the model
+			// doesn't read them as said one after the other and join them.
+			if skipped := pos[l.first.id] - next; skipped > 0 {
+				n, _ := fmt.Fprintf(&body, "(%d not shown)\n", skipped)
+				room -= n
+			}
+			next = pos[l.ids[len(l.ids)-1]] + 1
 			a := fmt.Sprintf("m%d", len(out.refs)+1)
 			// What a run drew counts for the run: its reactions, and a run of
 			// several is never weak (teach).
@@ -231,13 +300,14 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 			if to, ok := ref[l.first.replyTo]; ok {
 				grounds = append(grounds, out.refs[to].authorID)
 				s += " (to " + to + ")"
+				out.to[a] = to
 			} else if id := l.first.replyAuthorID; id != "" && !slices.Contains(optedOut, id) {
 				grounds = append(grounds, id)
 				s += fmt.Sprintf(" (to %s: %q)", user(id, l.first.replyAuthor), unmention(clean(l.first.replyText, quoteMax), names, func(string) string { return "someone" }))
 			} else if l.first.replyTo != "" {
 				s += " (to someone)"
 			}
-			out.grounds[a] = grounds
+			out.grounds[a], out.lines[a] = grounds, s
 			body.WriteString(s + "\n")
 			room -= len(s) + 1
 			out.sent += l.count

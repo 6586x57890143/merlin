@@ -77,7 +77,8 @@ func TestNothingUsableIsAFailure(t *testing.T) {
 	}
 }
 
-// A person is named however the model wrote them, braced, bare or after an
+// A person is named however the model wrote them, braced, bare (unless the
+// bare name is also an English word) or after an
 // @, but only where what the highlight cites shows them taking part: models
 // drop the braces, and dropping the person with them left sentences with
 // nobody in them. Message refs are dropped; what is no alias here stays.
