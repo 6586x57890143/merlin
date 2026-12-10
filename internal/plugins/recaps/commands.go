@@ -22,6 +22,8 @@ const (
 	focusMax = 300
 	// maxDaily is the most paid recaps a guild gets a day.
 	maxDaily = 24
+	// clearPronouns is the choice that forgets a member's pronouns.
+	clearPronouns = "clear"
 )
 
 var (
@@ -55,12 +57,24 @@ func (p *Plugin) registerCommands() {
 					Name: "enabled", Description: "True to be left out, false to be read again", Required: true,
 				}},
 			},
+			discord.ApplicationCommandOptionSubCommand{
+				Name:        "pronouns",
+				Description: "Say how recaps should refer to you",
+				Options: []discord.ApplicationCommandOption{discord.ApplicationCommandOptionString{
+					Name: "use", Description: "What recaps in this server call you", Required: true,
+					Choices: []discord.ApplicationCommandOptionChoiceString{
+						{Name: "he/him", Value: setHe}, {Name: "she/her", Value: setShe}, {Name: "they/them", Value: setThey},
+						{Name: "just my name", Value: nameOnly}, {Name: "clear what I set", Value: clearPronouns},
+					},
+				}},
+			},
 		},
 	})
 	p.commands.HandleIx("recap", "show", showSpec, p.handleShow)
 	p.commands.HandleIx("recap", "settings", viewSpec, p.handleSettings)
 	// Public: it only ever takes the caller's own words out.
 	p.commands.HandleIx("recap", "opt-out", core.PermSpec{Tier: core.TierPublic}, p.handleOptOut)
+	p.commands.HandleIx("recap", "pronouns", core.PermSpec{Tier: core.TierPublic}, p.handlePronouns)
 	p.commands.HandleComponentIx(p.Name(), panelSet, configureSpec, p.handlePanelSet)
 	p.commands.HandleModalIx(p.Name(), formFocus, configureSpec, p.handleFocusForm)
 	p.commands.HandleComponentIx(p.Name(), "recaps:vote:", voteSpec, p.handleVote)
@@ -133,6 +147,33 @@ func (p *Plugin) handleOptOut(ctx context.Context, ix *core.Ix) {
 	ix.RespondOK("back in", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapOptedIn, nil))
 }
 
+// handlePronouns sets how recaps refer to the caller, and nobody else. It is
+// not audited, on purpose: the log is read by staff and can't forget, and
+// even that somebody changed theirs can out them.
+func (p *Plugin) handlePronouns(ctx context.Context, ix *core.Ix) {
+	set := ix.Args()["use"].String()
+	if set != clearPronouns && !slices.Contains(pronounSets, set) {
+		ix.RespondWarn("not saved", "that isn't one of the choices")
+		return
+	}
+	stored := set
+	if set == clearPronouns {
+		stored = ""
+	}
+	if err := p.store.SetPronouns(ctx, ix.GuildID, ix.UserID, stored); err != nil {
+		ix.RespondErr("could not save that", err)
+		return
+	}
+	// What happens to it is fact, not voice.
+	if stored == "" {
+		ix.RespondOK("cleared", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapPronounsCleared, nil)+
+			"\n-# recaps use your name or they, unless your display name itself says otherwise, like (she/her)")
+		return
+	}
+	ix.RespondOK("saved", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapPronounsSet, nil)+
+		"\n-# "+set+", in this server's recaps, where everyone who reads them sees it. the ai model that writes them is told too")
+}
+
 func (p *Plugin) handleSettings(ctx context.Context, ix *core.Ix) {
 	if err := ix.RespondPanel(p.panel(ctx, ix, "")); err != nil {
 		p.log.Error("recaps: panel response failed", "err", err)
@@ -149,7 +190,7 @@ func (p *Plugin) panel(ctx context.Context, ix *core.Ix, note string) core.Panel
 	canSet := p.commands.Perms().Allows(ix, configureSpec)
 	pn := core.Panel{Color: core.ColorInfo, Title: "Recaps", Plugin: p.Name(), Note: note,
 		Line:   "What happened here over the last 12 to 24 hours, on request",
-		Footer: "Runs on AI moderation's key and budget (/aimod settings). Nothing members write is kept: only counts and cost."}
+		Footer: "Runs on AI moderation's key and budget (/aimod settings). Nothing members write is kept: only counts, votes, cost, and the choices they make for themselves."}
 	cfg, err := p.store.Config(ctx, ix.GuildID)
 	if err != nil {
 		pn.Color = core.ColorError

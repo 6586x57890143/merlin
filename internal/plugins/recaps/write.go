@@ -44,6 +44,8 @@ type outcome struct {
 	// check is what the check did, for the audit: "not run", or how many
 	// highlights it rewrote and dropped. Counts only, never text.
 	check string
+	// slips is how many highlights used a pronoun nobody in them asked for.
+	slips int
 }
 
 // compose reads the window, as far as whoever reads dest may see it, sifts
@@ -65,7 +67,13 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 		}
 		return nil
 	}
-	pk := pack(o.plan, rd.names, cfg.OptOutUserIDs)
+	stated, err := p.store.Pronouns(ctx, guildID)
+	if err != nil {
+		// Nobody's are known, so everyone is their name or they.
+		p.log.Error("recaps: read pronouns", "guild", guildID, "err", err)
+		stated = nil
+	}
+	pk := pack(o.plan, rd.names, cfg.OptOutUserIDs, stated)
 	o.sent = pk.sent
 	a, err := p.engine.Ask(ctx, guildID, prompt(o.plan, pk, cfg.Focus, cfg.Notes))
 	o.cost = a.Cost
@@ -88,7 +96,7 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	if err != nil {
 		return err
 	}
-	o.check = checkSummary(written, r, ran)
+	o.check, o.slips = checkSummary(written, r, ran), pronounSlips(checked, pk)
 	if o.recap, err = p.publishable(ctx, guildID, r); err != nil {
 		return err
 	}
@@ -171,9 +179,9 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		p.asked(ix.GuildID, ix.UserID)
 	}
 	p.record(ctx, ix.GuildID, core.ActorSystem, "recaps.posted", "", fmt.Sprintf(
-		"channel=%s window=%q tier=%q read=%d kept=%d sent=%d highlights=%d check=%q cost=%q asked_by=%s message=%q",
+		"channel=%s window=%q tier=%q read=%d kept=%d sent=%d highlights=%d check=%q pronoun_slips=%d cost=%q asked_by=%s message=%q",
 		core.MentionChannel(ix.ChannelID), windowName(o.plan.window), o.plan.tier.name, o.read, o.plan.kept, o.sent,
-		len(o.recap.highlights), o.check, dollars(o.cost), core.MentionUser(ix.UserID),
+		len(o.recap.highlights), o.check, o.slips, dollars(o.cost), core.MentionUser(ix.UserID),
 		"[recap]("+core.MessageLink(ix.GuildID, ix.ChannelID, id)+")"))
 }
 

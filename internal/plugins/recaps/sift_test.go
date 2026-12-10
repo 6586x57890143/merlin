@@ -151,7 +151,7 @@ func TestPackStaysInItsRoom(t *testing.T) {
 	if p.tier.name != "busy" {
 		t.Fatalf("tier %s", p.tier.name)
 	}
-	pk := pack(p, map[string]string{"511": "heaviest"}, nil)
+	pk := pack(p, map[string]string{"511": "heaviest"}, nil, nil)
 	if len(pk.text) > p.tier.chars+500 {
 		t.Fatalf("packed %d chars into %d", len(pk.text), p.tier.chars)
 	}
@@ -429,7 +429,7 @@ func TestPackSendsNoIDs(t *testing.T) {
 		m.words, m.score = 8, 1
 	}
 	p := planFor([]message{a, b, c}, longWindow)
-	pk := pack(p, map[string]string{general: "general"}, []string{"7777"})
+	pk := pack(p, map[string]string{general: "general"}, []string{"7777"}, nil)
 	if strings.ContainsAny(pk.text, "<>") || strings.Contains(pk.text, "2002") || strings.Contains(pk.text, "9999") {
 		t.Fatalf("IDs reached the model:\n%s", pk.text)
 	}

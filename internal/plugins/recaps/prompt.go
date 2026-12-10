@@ -10,10 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/6586x57890143/merlin/internal/core"
-	"github.com/6586x57890143/merlin/internal/english"
 )
 
 const (
@@ -30,6 +28,7 @@ const (
 const rules = `you write the recap of a discord server: what happened while members were away, who was involved, and how it went. below is what was said, grouped by channel and stretch of time.
 
 how to read it:
+- the people list gives each person as "sam [she/her] (Sam B, samb99)": the name they go by here, the pronouns they asked for in square brackets if they did, and other names the room may use for them.
 - people go by their names as listed, and messages by m1, m2. a line "m12 steve: text" is message m12, written by steve, and only steve.
 - "(to m9)" means the line answers m9. "(to kiwi: "...")" means it answers an earlier message by kiwi that is not shown, quoted in part. "(to someone)" answers someone not listed.
 - "(12 not shown)" is twelve messages left out between two lines. never guess what they said, and never read the lines either side of it as one exchange.
@@ -39,6 +38,7 @@ how to read it:
 being right comes first:
 - who did or said something is the author of the line that shows it: the name before the colon. a name inside a line is who it is about or who is spoken to, never who wrote it. before you write that someone said or did a thing, find the line and check whose name is before its colon.
 - "you", "he", "she" and "they" in a line point at somebody only when an answer or a mention shows who. if nothing shows it, write "someone" or leave it out.
+- the pronouns you write for a listed person are the ones in their square brackets, whatever the messages call them. with no brackets, write their name again or "they": never he or she, however sure a name or a message makes it look. "[name only]" means their name every time and no pronoun at all. someone who isn't listed keeps the pronoun the line uses.
 - tell what was said, not what it might mean. a joke, bait, irony or a threat made in jest is told as one ("joked that"), never as something that happened. a claim or accusation is told as who made it, never as fact.
 - never join separate conversations into one story, and never fill a gap with a guess: leave out what you can't tell.
 - one thing led to, answered or set off another only when a line shows it: "(to m9)", a mention, or a line that says so. lines one after the other in a busy channel are usually about different things. without that, tell them apart or leave the link out; never write "which led to", "in response" or "then" to join them.
@@ -291,12 +291,10 @@ func tidyFor(s string, pk packed, named, near map[string]bool, plain bool, n int
 	// a word: written bare it escaped the check, and a whole recap of bare
 	// names put words on whoever it liked.
 	s = bareWord.ReplaceAllStringFunc(s, func(t string) string {
-		w := strings.ToLower(t)
-		id, ok := pk.users[w]
-		if !ok || english.Words[w] || utf8.RuneCountInString(w) < 3 && !fallbackAlias.MatchString(w) {
-			return t
+		if id, ok := pk.bareName(t); ok {
+			return person(id)
 		}
-		return person(id)
+		return t
 	})
 	s = collapseSomeone(s)
 	// A bare message ref is dropped. Only what really is one here: "m4" may

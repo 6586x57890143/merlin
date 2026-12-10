@@ -53,11 +53,11 @@ type message struct {
 	id, channelID, authorID, author string
 	// handle is the author's username, which members often call them by
 	// where it differs from the name shown.
-	handle string
-	at                              time.Time
-	text                            string
-	reactions, attachments          int
-	replyTo                         string
+	handle                 string
+	at                     time.Time
+	text                   string
+	reactions, attachments int
+	replyTo                string
 	// replyAuthorID, replyAuthor and replyText are who the message answers
 	// and what they said, from Discord's copy of the reply's target: the
 	// target is often not among what is sent, and without it a model can only

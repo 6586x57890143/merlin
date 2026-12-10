@@ -148,3 +148,23 @@ recap.not_votable:
   - "too old to vote on. the newer ones still take feedback"
   - "votes on that one don't count anymore"
   - "that's not a recap i can take feedback on"
+
+recap.pronouns_set:
+  - "got it. that's how i'll refer to you in recaps"
+  - "saved. recaps will go by that from now on"
+  - "noted, the next recap gets it right"
+  - "thanks for telling me. i'll use that in recaps"
+  - "okay, that's what i'll write when you come up"
+  - "done. no guessing needed"
+  - "got it, i'll stick to that"
+  - "saved. change it any time"
+
+recap.pronouns_cleared:
+  - "done. i've forgotten what you set"
+  - "cleared. i won't use it anymore"
+  - "okay, that's gone"
+  - "forgotten. set it again whenever you like"
+  - "it's cleared, as if you never said"
+  - "done, i no longer have that written down"
+  - "gone. you can tell me again any time"
+  - "cleared. back to your name or they"

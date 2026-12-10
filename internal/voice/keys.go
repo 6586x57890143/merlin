@@ -167,19 +167,21 @@ const (
 	// posted for everyone when nothing of substance happened, and fresh is
 	// told privately to whoever asked again soon after the last one, with a
 	// link to it built in code beside the line.
-	KeyRecapQuiet       Key = "recap.quiet"
-	KeyRecapFresh       Key = "recap.fresh"
-	KeyRecapOff         Key = "recap.off"
-	KeyRecapWriting     Key = "recap.writing"
-	KeyRecapNotHere     Key = "recap.not_here"
-	KeyRecapUnavailable Key = "recap.unavailable"
-	KeyRecapFailed      Key = "recap.failed"
-	KeyRecapOptedOut    Key = "recap.opted_out"
-	KeyRecapOptedIn     Key = "recap.opted_in"
-	KeyRecapLimit       Key = "recap.limit"
-	KeyRecapCantRead    Key = "recap.cant_read"
-	KeyRecapThanks      Key = "recap.thanks"
-	KeyRecapNotVotable  Key = "recap.not_votable"
+	KeyRecapQuiet           Key = "recap.quiet"
+	KeyRecapFresh           Key = "recap.fresh"
+	KeyRecapOff             Key = "recap.off"
+	KeyRecapWriting         Key = "recap.writing"
+	KeyRecapNotHere         Key = "recap.not_here"
+	KeyRecapUnavailable     Key = "recap.unavailable"
+	KeyRecapFailed          Key = "recap.failed"
+	KeyRecapOptedOut        Key = "recap.opted_out"
+	KeyRecapOptedIn         Key = "recap.opted_in"
+	KeyRecapLimit           Key = "recap.limit"
+	KeyRecapPronounsSet     Key = "recap.pronouns_set"
+	KeyRecapPronounsCleared Key = "recap.pronouns_cleared"
+	KeyRecapCantRead        Key = "recap.cant_read"
+	KeyRecapThanks          Key = "recap.thanks"
+	KeyRecapNotVotable      Key = "recap.not_votable"
 
 	// The zip script (internal/plugins/roles/script_zip.go). unzipped and
 	// not_zipped are said privately to whoever ran /unzip; countdown is the
@@ -606,23 +608,25 @@ var specs = map[Key]spec{
 		maxLen:   maxEmbedDescription,
 		fallback: "there's a recap from a moment ago, so here's that one",
 	},
-	KeyRecapOff:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "recaps are off in this server. an admin can turn them on at /recap settings"},
-	KeyRecapWriting:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i'm already writing one. it'll be up in a minute"},
-	KeyRecapNotHere:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i couldn't find this channel, so i can't tell who would read a recap here"},
-	KeyRecapUnavailable: {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no ai budget left for a recap today, or no key on /aimod settings"},
-	KeyRecapFailed:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i couldn't write one just now. try again in a while"},
-	KeyRecapOptedOut:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "done. i'll leave your messages out of recaps from now on"},
-	KeyRecapOptedIn:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're back in. your messages can go into recaps again"},
-	KeyRecapLimit:       {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you asked for one a little while ago. give it a bit before the next"},
-	KeyRecapCantRead:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "discord isn't sending me message content, so there's nothing i can recap"},
-	KeyRecapThanks:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "noted, thanks. it helps the next one"},
-	KeyRecapNotVotable:  {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i can't take a vote on that one anymore. it's too old, or it isn't a recap"},
-	KeyZipUnzipped:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're out of the bag and your roles are back"},
-	KeyZipNotZipped:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're not in a bag i can open"},
-	KeyZipNudge:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're in the ziploc bag. type /unzip to get your roles back"},
-	KeyZipStaffBag:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're in the server's own bag, which staff closed. that one's theirs to open"},
-	KeyZipBusy:          {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i'm already letting you out. give it a moment"},
-	KeyZipOff:           {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no rezippening in this server"},
+	KeyRecapOff:             {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "recaps are off in this server. an admin can turn them on at /recap settings"},
+	KeyRecapWriting:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i'm already writing one. it'll be up in a minute"},
+	KeyRecapNotHere:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i couldn't find this channel, so i can't tell who would read a recap here"},
+	KeyRecapUnavailable:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no ai budget left for a recap today, or no key on /aimod settings"},
+	KeyRecapFailed:          {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i couldn't write one just now. try again in a while"},
+	KeyRecapOptedOut:        {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "done. i'll leave your messages out of recaps from now on"},
+	KeyRecapOptedIn:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're back in. your messages can go into recaps again"},
+	KeyRecapPronounsSet:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "got it. that's how i'll refer to you in recaps"},
+	KeyRecapPronounsCleared: {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "done. i've forgotten what you set"},
+	KeyRecapLimit:           {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you asked for one a little while ago. give it a bit before the next"},
+	KeyRecapCantRead:        {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "discord isn't sending me message content, so there's nothing i can recap"},
+	KeyRecapThanks:          {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "noted, thanks. it helps the next one"},
+	KeyRecapNotVotable:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i can't take a vote on that one anymore. it's too old, or it isn't a recap"},
+	KeyZipUnzipped:          {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're out of the bag and your roles are back"},
+	KeyZipNotZipped:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're not in a bag i can open"},
+	KeyZipNudge:             {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're in the ziploc bag. type /unzip to get your roles back"},
+	KeyZipStaffBag:          {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're in the server's own bag, which staff closed. that one's theirs to open"},
+	KeyZipBusy:              {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i'm already letting you out. give it a moment"},
+	KeyZipOff:               {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no rezippening in this server"},
 	KeyZipCountdown: {
 		register: RegisterPlayful,
 		required: []string{"when"},

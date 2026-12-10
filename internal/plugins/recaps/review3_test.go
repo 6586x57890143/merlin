@@ -115,7 +115,7 @@ func TestAnOptedOutMentionIsSomeone(t *testing.T) {
 	for _, m := range []*message{&a, &b, &c} {
 		m.words, m.score = 8, 1
 	}
-	pk := pack(planFor([]message{a, b, c}, longWindow), nil, []string{"7777"})
+	pk := pack(planFor([]message{a, b, c}, longWindow), nil, []string{"7777"}, nil)
 	if strings.Contains(pk.text, "private person") || !strings.Contains(pk.text, "someone made") {
 		t.Fatalf("%s", pk.text)
 	}

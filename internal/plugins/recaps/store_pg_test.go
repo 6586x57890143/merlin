@@ -15,7 +15,7 @@ func TestPostgresStore(t *testing.T) {
 	s := NewPostgresStore(pool)
 	const g = "recaps-test"
 	clear := func() {
-		for _, table := range []string{"recaps_config", "recaps_runs"} {
+		for _, table := range []string{"recaps_config", "recaps_runs", "recaps_pronouns"} {
 			if _, err := pool.Exec(ctx, `DELETE FROM `+table+` WHERE guild_id LIKE $1`, g+"%"); err != nil {
 				t.Fatal(err)
 			}
@@ -47,6 +47,24 @@ func TestPostgresStore(t *testing.T) {
 	ok(err)
 	if !c.Enabled || c.Focus != "art" || c.FreshMinutes != 180 || !slices.Equal(c.ExemptChannelIDs, []string{"c2"}) || !slices.Equal(c.OptOutUserIDs, []string{"u1"}) {
 		t.Fatalf("%+v", c)
+	}
+	// Each member's own, per guild; the last set stands, and "" forgets it.
+	ok(s.SetPronouns(ctx, g, "u1", setHe))
+	ok(s.SetPronouns(ctx, g, "u1", setShe))
+	ok(s.SetPronouns(ctx, g, "u2", nameOnly))
+	ok(s.SetPronouns(ctx, g, "u2", ""))
+	ok(s.SetPronouns(ctx, g+"-other", "u3", setThey))
+	if got, err := s.Pronouns(ctx, g); err != nil || len(got) != 1 || got["u1"] != setShe {
+		t.Fatalf("pronouns %v, %v", got, err)
+	}
+	if got, err := s.Pronouns(ctx, g+"-none"); err != nil || got == nil {
+		t.Fatalf("nobody's pronouns must be empty, not unknown: %v, %v", got, err)
+	}
+	for _, set := range pronounSets {
+		ok(s.SetPronouns(ctx, g, "u1", set))
+	}
+	if err := s.SetPronouns(ctx, g, "u1", "a message"); err == nil {
+		t.Error("free text was stored as pronouns")
 	}
 	if err := s.SetFresh(ctx, g, 2); err == nil {
 		t.Error("a fresh window under five minutes was stored")

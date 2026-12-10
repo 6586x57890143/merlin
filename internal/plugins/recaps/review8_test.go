@@ -70,7 +70,7 @@ func TestAFoldedRunIsNotWeak(t *testing.T) {
 	for _, m := range []*message{&a, &b, &c, &d} {
 		m.words, m.score = 6, 1
 	}
-	pk := pack(planFor([]message{a, b, c, d}, longWindow), nil, nil)
+	pk := pack(planFor([]message{a, b, c, d}, longWindow), nil, nil, nil)
 	found := false
 	for _, m := range pk.refs {
 		if m.id == "1" {
