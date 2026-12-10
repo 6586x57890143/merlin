@@ -64,6 +64,9 @@ const (
 	voteUp   = "recaps:vote:up"
 	voteDown = "recaps:vote:down"
 	voteMark = "recaps:vote:noise"
+	// voteWrong says a highlight got something wrong, which is not that it
+	// was unwanted: it never reaches the notes.
+	voteWrong = "recaps:vote:wrong"
 )
 
 // voteSpec is anyone's: a recap is for everyone.
@@ -82,9 +85,12 @@ func feedback(o outcome) []discord.LayoutComponent {
 	for i, h := range o.recap.highlights {
 		opts = append(opts, discord.StringSelectMenuOption{Label: clipRunes(plain(h.title), 100), Value: strconv.Itoa(i)})
 	}
-	s := ui.StringSelect(voteMark, "Mark what was noise", opts, true, false)
-	s.MinValues = new(int)
-	return append(rows, ui.Row(s))
+	for _, c := range [][2]string{{voteMark, "Mark what was noise"}, {voteWrong, "Mark what was wrong"}} {
+		s := ui.StringSelect(c[0], c[1], opts, true, false)
+		s.MinValues = new(int)
+		rows = append(rows, ui.Row(s))
+	}
+	return rows
 }
 
 // plain is a title as a select option shows it: markdown escapes and
@@ -126,12 +132,15 @@ func (p *Plugin) handleVote(ctx context.Context, ix *core.Ix, customID string) {
 		v := customID == voteUp
 		useful = &v
 	case voteMark:
-		noise = []int{}
-		for _, s := range ix.Values() {
-			if i, err := strconv.Atoi(s); err == nil && i >= 0 && i < run.Highlights && !slices.Contains(noise, i) {
-				noise = append(noise, i)
-			}
+		noise = picked(ix.Values(), run.Highlights)
+	case voteWrong:
+		wrong := picked(ix.Values(), run.Highlights)
+		if err := p.store.MarkWrong(ctx, ix.GuildID, msgID, ix.UserID, wrong, p.now()); err != nil {
+			ix.RespondErr("could not save that", err)
+			return
 		}
+		ix.RespondInfo("thanks", p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapWrong, nil)+"\n-# "+markedLine("wrong", wrong))
+		return
 	}
 	marked, err := p.store.Vote(ctx, ix.GuildID, msgID, ix.UserID, useful, noise, p.now())
 	if err != nil {
@@ -141,10 +150,21 @@ func (p *Plugin) handleVote(ctx context.Context, ix *core.Ix, customID string) {
 	msg := p.speaker.Line(ctx, ix.GuildID, voice.KeyRecapThanks, nil)
 	// A pick replaces the last, so say what stands.
 	if noise != nil {
-		msg += "\n-# " + markedLine(marked)
+		msg += "\n-# " + markedLine("noise", marked)
 	}
 	ix.RespondInfo("thanks", msg)
 	p.learn(ix.GuildID)
+}
+
+// picked is the highlights a pick names, of n, never nil.
+func picked(values []string, n int) []int {
+	out := []int{}
+	for _, s := range values {
+		if i, err := strconv.Atoi(s); err == nil && i >= 0 && i < n && !slices.Contains(out, i) {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // learn proposes new notes on its own time, where enough has been said.
@@ -569,11 +589,12 @@ func (p *Plugin) teach(ctx context.Context, guildID string, pk packed, posted, w
 // teachMax bounds what one recap teaches.
 const teachMax = 100
 
-// weak is a message only words keep: no reactions, no answers, short. The
+// weak is a message only words keep: no reactions, no answers, short, and
+// no answer itself ("yes" to a question is what was decided). The
 // lent triage judges only these, so no amount of mislearning drops what the
 // room took up.
 func weak(m message) bool {
-	return m.reactions == 0 && m.replies == 0 && m.words < 8
+	return m.reactions == 0 && m.replies == 0 && m.replyTo == "" && m.words < 8
 }
 
 // prefilter drops the weak messages the lent triage says are like the ones
@@ -584,16 +605,16 @@ func (p *Plugin) prefilter(ctx context.Context, guildID string, ms []message) []
 	})
 }
 
-// markedLine is a member's noise marks on one recap, as they stand.
-func markedLine(marked []int) string {
+// markedLine is what a member marked as what on one recap, as it stands.
+func markedLine(what string, marked []int) string {
 	if len(marked) == 0 {
-		return "nothing marked as noise"
+		return "nothing marked as " + what
 	}
 	var ns []string
 	for _, i := range marked {
 		ns = append(ns, strconv.Itoa(i+1))
 	}
-	return "marked as noise: highlight " + strings.Join(ns, ", ")
+	return "marked as " + what + ": highlight " + strings.Join(ns, ", ")
 }
 
 // judged is a recap as the judge reads it: what would be posted, with

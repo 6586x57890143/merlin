@@ -39,7 +39,7 @@ var callSites = []struct{ action, old, new string }{
 	{"dragoman.dialect_note", "", `language="Danish" english="Jamaican English" reason="too heavy"`},
 	{"dragoman.dialect_improved", "", `language="Danish" english="Jamaican English" revision=3 better=9 worse=2`},
 	{"dragoman.translated", "", `user=<@1001> channel=<#300> language="Dutch" english="African American Vernacular English" rung="careful" softened="threats" message="[Deleted](https://discord.com/channels/100/300/400) → [Reposted](https://discord.com/channels/100/300/401)" reason="die trein is altijd te laat\nniet normaal"`},
-	{"recaps.posted", "", `channel=<#300> window="24 hours" tier="normal" read=1840 kept=212 sent=96 highlights=5 check="rewrote 1 of 5, dropped 0" pronoun_slips=1 cost="$0.0042" asked_by=<@1001> message="[recap](https://discord.com/channels/100/300/400)"`},
+	{"recaps.posted", "", `channel=<#300> window="24 hours" tier="normal" read=1840 kept=212 sent=96 highlights=5 cut=0 check="rewrote 1 of 5, dropped 0" pronoun_slips=1 cost="$0.0042" asked_by=<@1001> message="[recap](https://discord.com/channels/100/300/400)"`},
 	{"recaps.focus_set", `""`, `"game patches, art drops"`},
 	{"recaps.optout_changed", "", "user=<@1001> read=off"},
 	{"recaps.channel_exempted", "", "<#300>"},

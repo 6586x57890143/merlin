@@ -254,6 +254,18 @@ func (p *Plugin) costRows(ctx context.Context, guildID string) ([][2]string, boo
 			rows = append(rows, [2]string{"per call", dollars((sp.Cost - sp.Learning) / float64(sp.Calls))})
 		}
 	}
+	if w, err := p.store.WrongSince(ctx, guildID, now.Add(-30*24*time.Hour)); err != nil {
+		rows, warn = append(rows, [2]string{"marked wrong", "unreadable"}), true
+	} else if w.Posted > 0 {
+		rows = append(rows, [2]string{"marked wrong", fmt.Sprintf("%d of %d highlights", w.Marked, w.Posted)})
+		var links []string
+		for _, r := range w.Worst {
+			links = append(links, fmt.Sprintf("[%d](%s)", r.Marks, core.MessageLink(guildID, r.ChannelID, r.MessageID)))
+		}
+		if len(links) > 0 {
+			rows = append(rows, [2]string{"most marks", strings.Join(links, " · ")})
+		}
+	}
 	spent, limit, ok := p.engine.Budget(ctx, guildID)
 	if !ok {
 		rows, warn = append(rows, [2]string{"all ai today", "no key on /aimod settings"}), true

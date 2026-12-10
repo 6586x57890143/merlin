@@ -153,10 +153,12 @@ func refOf(ref string) string {
 }
 
 var (
-	// personRe is a person as the model writes them: in braces as asked, or
+	// personRe is a person as the model writes them: in braces as asked, by
+	// their alias or another name the list gives them ("{some_handle}"), or
 	// after an @ as models often do anyway. A bare name is left as written:
 	// it is a word as often as a name.
-	personRe = regexp.MustCompile(`@?\{([\p{L}\p{N}]+)\}|@([\p{L}\p{N}]+)`)
+	personRe = regexp.MustCompile(`@?\{([^{}]{1,64})\}|@([\p{L}\p{N}]+)`)
+	madeUp   = regexp.MustCompile(`^[\p{L}\p{N}]+$`)
 	// refsRe is a list of message refs in brackets, which means nothing to
 	// a reader, and bareRe an alias written without its braces.
 	refsRe = regexp.MustCompile(`\s*[(\[]\s*m\d+(?:\s*[,;/ ]\s*(?:and\s+)?m\d+)*\s*[)\]]`)
@@ -276,12 +278,13 @@ func tidyFor(s string, pk packed, named, near map[string]bool, plain bool, n int
 	s = markdown.Replace(s)
 	s = personRe.ReplaceAllStringFunc(s, func(t string) string {
 		g := personRe.FindStringSubmatch(t)
-		id, ok := pk.users[strings.ToLower(g[1]+g[2])]
+		a, ok := pk.aliasOf(g[1] + g[2])
 		switch {
 		case ok:
-			return person(id)
-		case strings.Contains(t, "{"):
-			// An alias made up.
+			return person(pk.users[a])
+		case madeUp.MatchString(g[1]):
+			// An alias made up. Braces round more than a word are dropped, and
+			// what is in them read as any other text.
 			return "someone"
 		}
 		// Not an alias here.

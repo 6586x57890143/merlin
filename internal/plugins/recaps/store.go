@@ -39,6 +39,22 @@ type Verdict struct {
 	Noise map[int]int
 }
 
+// Wrong is how many highlights members marked wrong, of how many posted,
+// and the recaps with the most marks, worst first.
+type Wrong struct {
+	Marked, Posted int
+	Worst          []WrongRecap
+}
+
+// WrongRecap is one recap and how many marks it has, one a member a highlight.
+type WrongRecap struct {
+	ChannelID, MessageID string
+	Marks                int
+}
+
+// worstRecaps is how many recaps Wrong names.
+const worstRecaps = 3
+
 // Run is one recap: counts and cost, never words. A call that posted
 // nothing has no MessageID.
 type Run struct {
@@ -81,6 +97,11 @@ type Store interface {
 	// unless it predates the last change of notes. It returns their noise
 	// marks as they now stand.
 	Vote(ctx context.Context, guildID, messageID, userID string, useful *bool, noise []int, at time.Time) ([]int, error)
+	// MarkWrong records which highlights a member says are wrong, replacing
+	// their last pick and touching nothing else they said.
+	MarkWrong(ctx context.Context, guildID, messageID, userID string, wrong []int, at time.Time) error
+	// WrongSince is what members marked wrong of the recaps posted since.
+	WrongSince(ctx context.Context, guildID string, since time.Time) (Wrong, error)
 	// Verdicts are what members said since, recap by recap, newest first.
 	Verdicts(ctx context.Context, guildID string, since time.Time) ([]Verdict, error)
 	// Voters is how many members have said anything since, of the recaps
@@ -290,10 +311,46 @@ func (s *pgStore) Vote(ctx context.Context, guildID, messageID, userID string, u
 	return out, nil
 }
 
+func (s *pgStore) MarkWrong(ctx context.Context, guildID, messageID, userID string, wrong []int, at time.Time) error {
+	// at is when they voted for the notes, so an existing row keeps its own.
+	if _, err := s.pool.Exec(ctx, `INSERT INTO recaps_feedback (guild_id, message_id, user_id, wrong, at) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (guild_id, message_id, user_id) DO UPDATE SET wrong = EXCLUDED.wrong`, guildID, messageID, userID, wrong, at); err != nil {
+		return fmt.Errorf("recaps store: mark wrong: %w", err)
+	}
+	return nil
+}
+
+func (s *pgStore) WrongSince(ctx context.Context, guildID string, since time.Time) (Wrong, error) {
+	var w Wrong
+	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(sum(highlights), 0) FROM recaps_runs
+		WHERE guild_id = $1 AND message_id <> '' AND created_at >= $2`, guildID, since).Scan(&w.Posted); err != nil {
+		return Wrong{}, fmt.Errorf("recaps store: wrong: %w", err)
+	}
+	rows, err := s.pool.Query(ctx, `SELECT r.channel_id, r.message_id, count(DISTINCT i), count(*)
+		FROM recaps_feedback f JOIN recaps_runs r ON r.guild_id = f.guild_id AND r.message_id = f.message_id, unnest(f.wrong) AS i
+		WHERE f.guild_id = $1 AND r.created_at >= $2
+		GROUP BY r.channel_id, r.message_id, r.created_at ORDER BY count(*) DESC, r.created_at DESC`, guildID, since)
+	if err != nil {
+		return Wrong{}, fmt.Errorf("recaps store: wrong: %w", err)
+	}
+	var r WrongRecap
+	var marked int
+	if _, err := pgx.ForEachRow(rows, []any{&r.ChannelID, &r.MessageID, &marked, &r.Marks}, func() error {
+		if w.Marked += marked; len(w.Worst) < worstRecaps {
+			w.Worst = append(w.Worst, r)
+		}
+		return nil
+	}); err != nil {
+		return Wrong{}, fmt.Errorf("recaps store: wrong: %w", err)
+	}
+	return w, nil
+}
+
 func (s *pgStore) Verdicts(ctx context.Context, guildID string, since time.Time) ([]Verdict, error) {
 	rows, err := s.pool.Query(ctx, `SELECT r.channel_id, f.message_id, f.useful, f.noise FROM recaps_feedback f
 		JOIN recaps_runs r ON r.guild_id = f.guild_id AND r.message_id = f.message_id
-		WHERE f.guild_id = $1 AND f.at >= $2 AND r.created_at >= $2 ORDER BY r.created_at DESC`, guildID, since)
+		WHERE f.guild_id = $1 AND f.at >= $2 AND r.created_at >= $2 AND (f.useful IS NOT NULL OR cardinality(f.noise) > 0)
+		ORDER BY r.created_at DESC`, guildID, since)
 	if err != nil {
 		return nil, fmt.Errorf("recaps store: verdicts: %w", err)
 	}

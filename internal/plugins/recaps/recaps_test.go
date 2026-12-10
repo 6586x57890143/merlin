@@ -50,6 +50,7 @@ type memStore struct {
 type vote struct {
 	useful *bool
 	noise  []int
+	wrong  []int
 	at     time.Time
 }
 

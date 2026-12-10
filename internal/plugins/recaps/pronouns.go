@@ -92,8 +92,8 @@ func (pk packed) bareName(w string) (id string, ok bool) {
 // it, in the order named.
 func namedIn(s string, pk packed) []string {
 	var out []string
-	add := func(a string) {
-		if a = strings.ToLower(a); pk.users[a] != "" && !slices.Contains(out, a) {
+	add := func(name string) {
+		if a, ok := pk.aliasOf(name); ok && !slices.Contains(out, a) {
 			out = append(out, a)
 		}
 	}

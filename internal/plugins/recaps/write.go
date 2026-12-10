@@ -161,7 +161,9 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		p.failed(ix, o, err)
 		return
 	}
+	whole := len(o.recap.highlights)
 	o.recap.highlights = fit(ix.GuildID, o.recap)
+	cut := whole - len(o.recap.highlights)
 	id, err := ix.FollowUpEmbedPosted(p.embed(ctx, ix.GuildID, o), feedback(o))
 	if err != nil {
 		// Never leave the channel a "thinking" placeholder.
@@ -179,9 +181,9 @@ func (p *Plugin) post(ix *core.Ix, cfg Config) {
 		p.asked(ix.GuildID, ix.UserID)
 	}
 	p.record(ctx, ix.GuildID, core.ActorSystem, "recaps.posted", "", fmt.Sprintf(
-		"channel=%s window=%q tier=%q read=%d kept=%d sent=%d highlights=%d check=%q pronoun_slips=%d cost=%q asked_by=%s message=%q",
+		"channel=%s window=%q tier=%q read=%d kept=%d sent=%d highlights=%d cut=%d check=%q pronoun_slips=%d cost=%q asked_by=%s message=%q",
 		core.MentionChannel(ix.ChannelID), windowName(o.plan.window), o.plan.tier.name, o.read, o.plan.kept, o.sent,
-		len(o.recap.highlights), o.check, o.slips, dollars(o.cost), core.MentionUser(ix.UserID),
+		len(o.recap.highlights), cut, o.check, o.slips, dollars(o.cost), core.MentionUser(ix.UserID),
 		"[recap]("+core.MessageLink(ix.GuildID, ix.ChannelID, id)+")"))
 }
 

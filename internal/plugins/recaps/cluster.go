@@ -170,6 +170,10 @@ type packed struct {
 	// many messages were left out just before a ref, where any were.
 	pronouns map[string]string
 	gaps     map[string]int
+	// others is the alias behind each other name in the legend, by nameKey,
+	// or "" for one two people share. Apart from users, which judged turns
+	// around.
+	others map[string]string
 }
 
 // shown is id's name as a reader sees it, made safe to post.
@@ -179,6 +183,27 @@ func (pk packed) shown(id string) string {
 		return "someone"
 	}
 	return markdown.Replace(strings.TrimSpace(spaceRe.ReplaceAllString(punctuation.Replace(n), " ")))
+}
+
+// aliasOf is the alias of whoever name means: the alias itself, or another
+// name the legend gives one person only, read by its letters and digits.
+func (pk packed) aliasOf(name string) (string, bool) {
+	k := nameKey(name)
+	if _, ok := pk.users[k]; ok {
+		return k, true
+	}
+	a := pk.others[k]
+	return a, a != ""
+}
+
+// nameKey is name's letters and digits, lowercased.
+func nameKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, strings.ToLower(name))
 }
 
 // nameAlias is how a model reads someone: their name, lowercased, in letters
@@ -221,7 +246,7 @@ var reservedAlias = regexp.MustCompile(`^(?:[um]\d+|someone|img|role)$`)
 func pack(p plan, names map[string]string, optedOut []string, stated map[string]string) packed {
 	out := packed{users: map[string]string{}, refs: map[string]message{}, grounds: map[string][]string{}, cluster: map[string]int{},
 		lines: map[string]string{}, to: map[string]string{}, names: map[string]string{}, near: map[int]map[string]bool{},
-		pronouns: map[string]string{}, gaps: map[string]int{}}
+		pronouns: map[string]string{}, gaps: map[string]int{}, others: map[string]string{}}
 	alias := map[string]string{} // user ID -> alias
 	handles := map[string]string{}
 	for _, c := range p.clusters {
@@ -249,6 +274,17 @@ func pack(p plan, names map[string]string, optedOut []string, stated map[string]
 		for _, n := range []string{clean(name, 32), clean(handles[id], 32)} {
 			if n != "" && !strings.EqualFold(n, a) && !slices.ContainsFunc(also, func(s string) bool { return strings.EqualFold(s, n) }) {
 				also = append(also, n)
+			}
+		}
+		for _, n := range also {
+			k := nameKey(n)
+			if k == "" || reservedAlias.MatchString(k) {
+				continue
+			}
+			if had, ok := out.others[k]; ok && had != a {
+				out.others[k] = ""
+			} else {
+				out.others[k] = a
 			}
 		}
 		entry := out.entry(a)
