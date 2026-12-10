@@ -146,14 +146,14 @@ func planFor(ms []message, window time.Duration) plan {
 // aliases, which cost little and can't be made up: an alias the model
 // writes that isn't here is dropped.
 type packed struct {
-	text   string
-	users  map[string]string  // alias -> user ID
-	refs   map[string]message // alias -> message
+	text  string
+	users map[string]string  // alias -> user ID
+	refs  map[string]message // alias -> message
 	// grounds is who each ref may name: its author, whom it answers, and
 	// whom it mentions, as user IDs.
 	grounds map[string][]string
-	sent   int
-	legend []string
+	sent    int
+	legend  []string
 	// cluster is the conversation each sent message was in, by message ID.
 	cluster map[string]int
 	// lines are the lines as sent, by ref, and to is the ref each answers,
@@ -166,6 +166,10 @@ type packed struct {
 	// if they were in its conversation.
 	names map[string]string
 	near  map[int]map[string]bool
+	// pronouns are what people asked to be called, by user ID, and gaps how
+	// many messages were left out just before a ref, where any were.
+	pronouns map[string]string
+	gaps     map[string]int
 }
 
 // shown is id's name as a reader sees it, made safe to post.
@@ -212,10 +216,12 @@ var reservedAlias = regexp.MustCompile(`^(?:[um]\d+|someone|img|role)$`)
 
 // pack writes p's conversations into the tier's room, heaviest first, each
 // given room by its weight. Inside one, the messages that matter most are
-// kept, in the order they were said.
-func pack(p plan, names map[string]string, optedOut []string) packed {
+// kept, in the order they were said. stated is the pronouns members set for
+// themselves, or nil if that could not be read (pronouns.go).
+func pack(p plan, names map[string]string, optedOut []string, stated map[string]string) packed {
 	out := packed{users: map[string]string{}, refs: map[string]message{}, grounds: map[string][]string{}, cluster: map[string]int{},
-		lines: map[string]string{}, to: map[string]string{}, names: map[string]string{}, near: map[int]map[string]bool{}}
+		lines: map[string]string{}, to: map[string]string{}, names: map[string]string{}, near: map[int]map[string]bool{},
+		pronouns: map[string]string{}, gaps: map[string]int{}}
 	alias := map[string]string{} // user ID -> alias
 	handles := map[string]string{}
 	for _, c := range p.clusters {
@@ -229,8 +235,13 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 		if a, ok := alias[id]; ok {
 			return a
 		}
+		// Pronouns in a name are no part of it: the alias is sam, not samsheher.
+		name, inName := splitName(name)
 		a := nameAlias(name, out.users, len(alias)+1)
 		alias[id], out.users[a] = a, id
+		if s := pronounsOf(id, inName, stated); s != "" {
+			out.pronouns[id] = s
+		}
 		out.names[id] = clean(name, 32)
 		// The name as shown and the username, for a message that calls
 		// them that: "william" for someone shown as Justitsministeriet.
@@ -240,7 +251,7 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 				also = append(also, n)
 			}
 		}
-		entry := a
+		entry := out.entry(a)
 		if len(also) > 0 {
 			entry += " (" + strings.Join(also, ", ") + ")"
 		}
@@ -277,14 +288,15 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 		}
 		next := 0 // the first message of c not yet written or marked
 		for _, l := range lines {
+			a := fmt.Sprintf("m%d", len(out.refs)+1)
 			// What was left out between two lines is marked, so the model
 			// doesn't read them as said one after the other and join them.
 			if skipped := pos[l.first.id] - next; skipped > 0 {
 				n, _ := fmt.Fprintf(&body, "(%d not shown)\n", skipped)
 				room -= n
+				out.gaps[a] = skipped
 			}
 			next = pos[l.ids[len(l.ids)-1]] + 1
-			a := fmt.Sprintf("m%d", len(out.refs)+1)
 			// What a run drew counts for the run: its reactions, and a run of
 			// several is never weak (teach).
 			m := l.first

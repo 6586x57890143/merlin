@@ -23,7 +23,7 @@ func TestARepliesSaysWhomItAnswers(t *testing.T) {
 	for _, m := range []*message{&q, &a, &b, &c} {
 		m.words, m.score = 8, 1
 	}
-	pk := pack(planFor([]message{q, a, b, c}, longWindow), nil, []string{"7777"})
+	pk := pack(planFor([]message{q, a, b, c}, longWindow), nil, []string{"7777"}, nil)
 	for _, want := range []string{
 		"m2 user2: no, they were unbanned this morning (to m1)",
 		`m3 user3: you are wrong about that and you know it (to user4: "the patch was fine actually")`,
@@ -59,8 +59,8 @@ func TestAShortAnswerIsKept(t *testing.T) {
 func TestTheReplyTargetIsRead(t *testing.T) {
 	target := snowflake.ID(5)
 	m := discord.Message{ID: 9, ChannelID: 1, Type: discord.MessageTypeReply, Content: "no",
-		Author:           discord.User{ID: 2, Username: "two"},
-		MessageReference: &discord.MessageReference{MessageID: &target},
+		Author:            discord.User{ID: 2, Username: "two"},
+		MessageReference:  &discord.MessageReference{MessageID: &target},
 		ReferencedMessage: &discord.Message{ID: target, Content: "is it out", Author: discord.User{ID: 3, Username: "three"}}}
 	if got := toMessage(m); got.replyAuthorID != "3" || got.replyAuthor != "three" || got.replyText != "is it out" {
 		t.Fatalf("%+v", got)

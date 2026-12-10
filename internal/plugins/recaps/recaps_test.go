@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -37,11 +38,13 @@ var now = time.Date(2026, 11, 30, 18, 0, 0, 0, time.UTC)
 
 // memStore is Store in memory.
 type memStore struct {
-	mu    sync.Mutex
-	cfg   Config
-	runs  []Run
-	votes map[string]map[string]vote // message ID -> user ID
-	err   error
+	mu          sync.Mutex
+	cfg         Config
+	runs        []Run
+	votes       map[string]map[string]vote // message ID -> user ID
+	pronouns    map[string]string
+	pronounsErr error
+	err         error
 }
 
 type vote struct {
@@ -84,6 +87,30 @@ func (s *memStore) SetExempt(_ context.Context, _, id string, on bool) error {
 }
 func (s *memStore) SetOptOut(_ context.Context, _, id string, on bool) error {
 	return s.edit(func(c *Config) { c.OptOutUserIDs = toggled(c.OptOutUserIDs, id, on) })
+}
+func (s *memStore) Pronouns(context.Context, string) (map[string]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pronounsErr != nil {
+		return nil, s.pronounsErr
+	}
+	out := map[string]string{}
+	maps.Copy(out, s.pronouns)
+	return out, nil
+}
+func (s *memStore) SetPronouns(_ context.Context, _, id, set string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	if s.pronouns == nil {
+		s.pronouns = map[string]string{}
+	}
+	if s.pronouns[id] = set; set == "" {
+		delete(s.pronouns, id)
+	}
+	return nil
 }
 func (s *memStore) SetFocus(_ context.Context, _, f string) error {
 	return s.edit(func(c *Config) { c.Focus = f })

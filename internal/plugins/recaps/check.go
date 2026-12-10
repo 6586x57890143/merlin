@@ -22,7 +22,8 @@ const checkRules = `you check a recap of a discord server against the messages i
 how to read the messages:
 - a line "m12 steve: text" is message m12, written by steve, and only steve. a name inside a line is who it is about or who is spoken to, never who wrote it.
 - "(to m9)" means the line answers m9. "(to kiwi: "...")" means it answers an earlier message by kiwi, quoted in part. "(to someone)" answers someone not listed.
-- "[+5]" is reactions, "[img]" a picture or file, " / " joins one person's messages in a row. "..." between lines means messages not shown.
+- "[+5]" is reactions, "[img]" a picture or file, " / " joins one person's messages in a row. "..." between lines means messages not shown, and "(12 not shown)" is twelve of them: lines either side of a gap are not one exchange unless an answer or a mention shows it.
+- the people list gives each person as "sam [she/her] (Sam B, samb99)": their name here, the pronouns they asked for in square brackets if they did, and other names the room may use for them.
 
 for each highlight you get what the recap says and the messages it cites, with the ones around them. for every statement in it:
 - find the line that shows it. if no line shows it, drop the statement. never add anything the lines don't show.
@@ -31,6 +32,7 @@ for each highlight you get what the recap says and the messages it cites, with t
 - check what: a joke, bait or irony is told as one, a claim as who made it, never as fact. a question is not an answer.
 - check links: "led to", "in response", "replied" and "then" between two things need a line that answers or mentions the other. without one, drop the link and tell them apart.
 - check whose: "your server", "my clip" belong to whoever the line is spoken to or by, not to whoever is named nearby.
+- check pronouns: a listed person gets the ones in their square brackets, whatever the messages or the recap call them. with no brackets, write their name again or "they", never he or she. "[name only]" means their name every time and no pronoun at all. someone who isn't listed keeps the pronoun the line uses. a wrong pronoun is corrected, never a reason to drop the statement.
 - keep what the lines show, in the same plain style: lowercase english, short sentences, no emoji, no em dashes.
 then:
 - a highlight with nothing left that the lines show is dropped. never merge highlights or add new ones.
@@ -117,7 +119,21 @@ func evidence(text string, pk packed) (string, bool) {
 	b.WriteString("people: " + strings.Join(pk.legend, ", ") + "\n")
 	b.WriteString("the recap's headline: " + a.Headline + "\n")
 	for i, h := range a.Highlights {
-		fmt.Fprintf(&b, "\n# highlight %d\ntitle: %s\nbody: %s\nrefs: %s\nmessages:\n", i+1, h.Title, h.Body, strings.Join(h.Refs, ", "))
+		fmt.Fprintf(&b, "\n# highlight %d\ntitle: %s\nbody: %s\nrefs: %s\n", i+1, h.Title, h.Body, strings.Join(h.Refs, ", "))
+		// What each person it names asked to be called, again, where it is
+		// needed: a list at the top is far from the sentence it is about.
+		var who []string
+		for _, a := range namedIn(h.Title+" "+h.Body, pk) {
+			if e := pk.entry(a); e != a {
+				who = append(who, e)
+			} else {
+				who = append(who, a+" (name or they)")
+			}
+		}
+		if len(who) > 0 {
+			b.WriteString("pronouns: " + strings.Join(who, ", ") + "\n")
+		}
+		b.WriteString("messages:\n")
 		show := map[int]bool{}
 		for _, ref := range h.Refs {
 			n, ok := refNumber(refOf(ref), pk)
@@ -138,8 +154,12 @@ func evidence(text string, pk packed) (string, bool) {
 			if !show[n] {
 				continue
 			}
-			if last != 0 && n != last+1 {
+			// Neighbours by number may be far apart in the channel, or the end
+			// of one conversation and the start of another.
+			if last != 0 && (n != last+1 || !sameConversation(pk, last, n)) {
 				b.WriteString("...\n")
+			} else if gap := pk.gaps[fmt.Sprintf("m%d", n)]; last != 0 && gap > 0 {
+				fmt.Fprintf(&b, "(%d not shown)\n", gap)
 			}
 			b.WriteString(pk.lines[fmt.Sprintf("m%d", n)] + "\n")
 			last = n

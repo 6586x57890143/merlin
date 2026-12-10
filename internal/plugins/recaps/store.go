@@ -63,6 +63,10 @@ type Store interface {
 	SetEnabled(ctx context.Context, guildID string, on bool) error
 	SetExempt(ctx context.Context, guildID, channelID string, on bool) error
 	SetOptOut(ctx context.Context, guildID, userID string, on bool) error
+	// Pronouns are what members asked to be called, by user ID, never nil
+	// without an error. SetPronouns sets a member's own; "" forgets them.
+	Pronouns(ctx context.Context, guildID string) (map[string]string, error)
+	SetPronouns(ctx context.Context, guildID, userID, pronouns string) error
 	SetFocus(ctx context.Context, guildID, focus string) error
 	SetFresh(ctx context.Context, guildID string, minutes int) error
 	AddRun(ctx context.Context, r Run) error
@@ -152,6 +156,34 @@ func (s *pgStore) SetExempt(ctx context.Context, guildID, channelID string, on b
 
 func (s *pgStore) SetOptOut(ctx context.Context, guildID, userID string, on bool) error {
 	return s.setMember(ctx, "opt_out_user_ids", guildID, userID, on)
+}
+
+func (s *pgStore) Pronouns(ctx context.Context, guildID string) (map[string]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT user_id, pronouns FROM recaps_pronouns WHERE guild_id = $1`, guildID)
+	if err != nil {
+		return nil, fmt.Errorf("recaps store: pronouns: %w", err)
+	}
+	out := map[string]string{}
+	var id, set string
+	if _, err := pgx.ForEachRow(rows, []any{&id, &set}, func() error {
+		out[id] = set
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("recaps store: pronouns: %w", err)
+	}
+	return out, nil
+}
+
+func (s *pgStore) SetPronouns(ctx context.Context, guildID, userID, pronouns string) error {
+	q, args := `DELETE FROM recaps_pronouns WHERE guild_id = $1 AND user_id = $2`, []any{guildID, userID}
+	if pronouns != "" {
+		q, args = `INSERT INTO recaps_pronouns (guild_id, user_id, pronouns) VALUES ($1, $2, $3)
+			ON CONFLICT (guild_id, user_id) DO UPDATE SET pronouns = EXCLUDED.pronouns`, append(args, pronouns)
+	}
+	if _, err := s.pool.Exec(ctx, q, args...); err != nil {
+		return fmt.Errorf("recaps store: set pronouns: %w", err)
+	}
+	return nil
 }
 
 // setMember adds id to a list column or takes it off, in one statement, so

@@ -41,7 +41,7 @@ func TestPackMarksWhatIsNotShown(t *testing.T) {
 	}
 	p := planFor(ms, longWindow)
 	p.tier.chars = 400
-	pk := pack(p, map[string]string{general: "general"}, nil)
+	pk := pack(p, map[string]string{general: "general"}, nil, nil)
 	if !strings.Contains(pk.text, " not shown)\nm3 user3: the line that matters number 11") {
 		t.Fatalf("%s", pk.text)
 	}
@@ -136,7 +136,7 @@ func TestTheLegendCarriesUsernames(t *testing.T) {
 	for _, m := range []*message{&a, &b, &c} {
 		m.words, m.score = 8, 1
 	}
-	pk := pack(planFor([]message{a, b, c}, longWindow), nil, nil)
+	pk := pack(planFor([]message{a, b, c}, longWindow), nil, nil, nil)
 	if !strings.Contains(pk.text, "people: justitsministeri (Justitsministeriet, wjlliam), user2") {
 		t.Fatalf("%s", pk.text)
 	}
