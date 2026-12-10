@@ -169,8 +169,9 @@ func TestPeopleNearButUncitedAreNamedPlainly(t *testing.T) {
 	}
 }
 
-// A check that kept highlights but no headline keeps the writer's.
-func TestACheckWithNoHeadlineKeepsTheWriters(t *testing.T) {
+// A check that kept highlights but no headline takes the first one's title:
+// the writer's headline may be about a highlight the check dropped.
+func TestACheckWithNoHeadlineTakesATitle(t *testing.T) {
 	r := newRig(t)
 	publicGuild(r)
 	r.talk(conversation(general, 30, "season")...)
@@ -179,7 +180,7 @@ func TestACheckWithNoHeadlineKeepsTheWriters(t *testing.T) {
 	fixed := answerJSON("", map[string]any{"title": "the patch", "body": "{user1} said a hotfix lands on friday", "refs": []string{"m4"}})
 	r.engine.checked = &fixed
 	body := r.show(t, member).All()
-	if !strings.Contains(body, "the writer's headline") || !strings.Contains(body, "lands on friday") {
+	if strings.Contains(body, "the writer's headline") || !strings.Contains(body, `"the patch\n\n**the patch**`) || !strings.Contains(body, "lands on friday") {
 		t.Fatalf("%s", body)
 	}
 	if !strings.Contains(r.engine.checks[0].User, "people: user1") {

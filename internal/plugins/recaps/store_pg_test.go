@@ -117,6 +117,28 @@ func TestPostgresStore(t *testing.T) {
 	if len(vs) != 1 || vs[0].ChannelID != "c" || vs[0].Useful != 0 || vs[0].NotUseful != 1 || vs[0].Noise[0] != 1 || vs[0].Noise[2] != 2 {
 		t.Fatalf("verdicts %+v", vs)
 	}
+	// What was wrong is apart from all of it: it makes no verdict and no
+	// voter, and leaves what a member said and when alone.
+	ok(s.MarkWrong(ctx, g, "m1", "u4", []int{0, 1}, day))
+	ok(s.MarkWrong(ctx, g, "m1", "u1", []int{1}, day.Add(time.Hour)))
+	ok(s.MarkWrong(ctx, g, "m1", "u2", []int{2}, day))
+	ok(s.MarkWrong(ctx, g, "m1", "u2", []int{}, day))
+	if again, err := s.Verdicts(ctx, g, day.Add(-3*time.Hour)); err != nil || len(again) != 1 || again[0].NotUseful != 1 || again[0].Noise[2] != 2 {
+		t.Fatalf("wrong marks moved the verdicts: %+v %v", again, err)
+	}
+	var at time.Time
+	ok(pool.QueryRow(ctx, `SELECT at FROM recaps_feedback WHERE guild_id = $1 AND user_id = 'u1'`, g).Scan(&at))
+	if !at.Equal(day) {
+		t.Fatalf("a wrong mark moved a vote's time to %v", at)
+	}
+	w, err := s.WrongSince(ctx, g, day.Add(-3*time.Hour))
+	ok(err)
+	if w.Posted != 3 || w.Marked != 2 || len(w.Worst) != 1 || w.Worst[0] != (WrongRecap{ChannelID: "c", MessageID: "m1", Marks: 3}) {
+		t.Fatalf("wrong %+v", w)
+	}
+	if w, err := s.WrongSince(ctx, g, day); err != nil || w.Posted != 0 || w.Marked != 0 {
+		t.Fatalf("recaps from before counted: %+v %v", w, err)
+	}
 	// Notes: proposed, settled only for the candidate that competed, reset.
 	propose := func(notes string, at time.Time) {
 		t.Helper()

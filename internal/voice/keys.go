@@ -181,6 +181,7 @@ const (
 	KeyRecapPronounsCleared Key = "recap.pronouns_cleared"
 	KeyRecapCantRead        Key = "recap.cant_read"
 	KeyRecapThanks          Key = "recap.thanks"
+	KeyRecapWrong           Key = "recap.wrong"
 	KeyRecapNotVotable      Key = "recap.not_votable"
 
 	// The zip script (internal/plugins/roles/script_zip.go). unzipped and
@@ -620,6 +621,7 @@ var specs = map[Key]spec{
 	KeyRecapLimit:           {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you asked for one a little while ago. give it a bit before the next"},
 	KeyRecapCantRead:        {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "discord isn't sending me message content, so there's nothing i can recap"},
 	KeyRecapThanks:          {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "noted, thanks. it helps the next one"},
+	KeyRecapWrong:           {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "thanks for catching that. i've written it down"},
 	KeyRecapNotVotable:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i can't take a vote on that one anymore. it's too old, or it isn't a recap"},
 	KeyZipUnzipped:          {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're out of the bag and your roles are back"},
 	KeyZipNotZipped:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're not in a bag i can open"},

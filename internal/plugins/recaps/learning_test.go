@@ -52,6 +52,49 @@ func (s *memStore) Vote(_ context.Context, _, messageID, userID string, useful *
 	return v.noise, nil
 }
 
+func (s *memStore) MarkWrong(_ context.Context, _, messageID, userID string, wrong []int, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	if s.votes == nil {
+		s.votes = map[string]map[string]vote{}
+	}
+	if s.votes[messageID] == nil {
+		s.votes[messageID] = map[string]vote{}
+	}
+	v, had := s.votes[messageID][userID]
+	if v.wrong = wrong; !had {
+		v.at = at
+	}
+	s.votes[messageID][userID] = v
+	return nil
+}
+
+func (s *memStore) WrongSince(_ context.Context, _ string, since time.Time) (Wrong, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var w Wrong
+	for _, r := range s.runs {
+		if r.MessageID == "" || r.CreatedAt.Before(since) {
+			continue
+		}
+		w.Posted += r.Highlights
+		seen, marks := map[int]bool{}, 0
+		for _, v := range s.votes[r.MessageID] {
+			for _, i := range v.wrong {
+				seen[i] = true
+				marks++
+			}
+		}
+		if w.Marked += len(seen); marks > 0 {
+			w.Worst = append(w.Worst, WrongRecap{ChannelID: r.ChannelID, MessageID: r.MessageID, Marks: marks})
+		}
+	}
+	return w, s.err
+}
+
 func (s *memStore) Verdicts(_ context.Context, _ string, since time.Time) ([]Verdict, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -63,7 +106,7 @@ func (s *memStore) Verdicts(_ context.Context, _ string, since time.Time) ([]Ver
 		}
 		v := Verdict{ChannelID: r.ChannelID, MessageID: r.MessageID, Noise: map[int]int{}}
 		for _, x := range vs {
-			if x.at.Before(since) {
+			if x.at.Before(since) || (x.useful == nil && len(x.noise) == 0) {
 				continue
 			}
 			if x.useful != nil && *x.useful {
@@ -127,7 +170,7 @@ func (s *memStore) Voters(_ context.Context, _ string, since time.Time, messageI
 			continue
 		}
 		for u, x := range vs {
-			if !x.at.Before(since) {
+			if !x.at.Before(since) && (x.useful != nil || len(x.noise) > 0) {
 				users[u] = true
 			}
 		}
@@ -173,7 +216,7 @@ func (h *fakeHistory) GetMessage(channelID, messageID snowflake.ID, _ ...rest.Re
 func (r *rig) click(t *testing.T, user, customID, messageID string, values ...string) *paneltest.Wire {
 	t.Helper()
 	typ := 2
-	if customID == voteMark {
+	if customID == voteMark || customID == voteWrong {
 		typ = 3
 	}
 	ix, w := paneltest.IxComponentOn(t, user, customID, typ, 0, nil, values...)
@@ -402,7 +445,7 @@ func TestTheControls(t *testing.T) {
 	}
 	c := feedback(outcome{recap: recap{highlights: []highlight{{title: `the \*patch\* <@11>`}}}})
 	b, _ := json.Marshal(c)
-	if len(c) != 2 || !strings.Contains(string(b), `"label":"the *patch* someone"`) {
+	if len(c) != 3 || !strings.Contains(string(b), voteWrong) || !strings.Contains(string(b), `"label":"the *patch* someone"`) {
 		t.Fatalf("%s", b)
 	}
 }

@@ -86,7 +86,7 @@ func TestAFoldedRunIsNotWeak(t *testing.T) {
 }
 
 func TestMarkedLine(t *testing.T) {
-	if markedLine(nil) != "nothing marked as noise" || markedLine([]int{0, 2}) != "marked as noise: highlight 1, 3" {
-		t.Fatal(markedLine([]int{0, 2}))
+	if markedLine("noise", nil) != "nothing marked as noise" || markedLine("noise", []int{0, 2}) != "marked as noise: highlight 1, 3" {
+		t.Fatal(markedLine("noise", []int{0, 2}))
 	}
 }

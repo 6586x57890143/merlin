@@ -168,3 +168,13 @@ recap.pronouns_cleared:
   - "done, i no longer have that written down"
   - "gone. you can tell me again any time"
   - "cleared. back to your name or they"
+
+recap.wrong:
+  - "thanks for catching that. i've written it down"
+  - "noted. sorry if i got that wrong"
+  - "thanks, i'd rather know"
+  - "got it, your marks are saved"
+  - "okay, that's on record"
+  - "thank you for checking my work"
+  - "noted. getting it right matters more than sounding right"
+  - "saved, thanks for reading closely"
