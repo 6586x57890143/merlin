@@ -194,8 +194,10 @@ func TestAFailedAddStopsBeforeRemovingAnything(t *testing.T) {
 	if o.err == nil || len(r.ops.removed) > 0 {
 		t.Fatalf("%+v removed %v", o, r.ops.removed)
 	}
-	if _, ok, _ := r.store.Pick(context.Background(), m.ID, user); ok {
-		t.Fatal("a failed swap was recorded")
+	// What stays on record is the faction they already held, adopted on
+	// sight, not the one that failed.
+	if p, _, _ := r.store.Pick(context.Background(), m.ID, user); p.OptionKey != "o1" || !p.Adopted {
+		t.Fatalf("a failed swap was recorded: %+v", p)
 	}
 	if text := r.p.answer(context.Background(), guild, o); !strings.Contains(text, "Discord refused") {
 		t.Fatalf("answer: %q", text)

@@ -2,6 +2,7 @@ package rolemenus
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -160,6 +161,22 @@ func (s *memStore) Picks(_ context.Context, menuID int64) ([]Pick, error) {
 	return out, nil
 }
 
+func (s *memStore) AdoptPicks(_ context.Context, _ string, menuID int64, picks map[string]string, at time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.picks[menuID] == nil {
+		s.picks[menuID] = map[string]Pick{}
+	}
+	n := 0
+	for u, k := range picks {
+		if _, ok := s.picks[menuID][u]; !ok {
+			s.picks[menuID][u] = Pick{MenuID: menuID, UserID: u, OptionKey: k, PickedAt: at, Adopted: true}
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (s *memStore) DeletePick(_ context.Context, menuID int64, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -185,6 +202,9 @@ func (s *memStore) SetWelcome(_ context.Context, guildID string, w Welcome) erro
 	return nil
 }
 
+// dmBase is added to a user ID to make their fake DM channel's.
+const dmBase = 1_000_000
+
 // fakeOps records what merlin did in Discord.
 type fakeOps struct {
 	mu         sync.Mutex
@@ -200,6 +220,10 @@ type fakeOps struct {
 	gone       bool   // UpdateMessage answers Unknown Message
 	refuse     error  // UpdateMessage and CreateMessage answer this
 	members    map[string]*discord.Member
+	dmShut     bool // CreateDMChannel refuses, as for closed DMs
+	dms        []discord.MessageCreate
+	pinged     [][]snowflake.ID
+	listed     []discord.Member // GetMembers pages through these
 }
 
 func (o *fakeOps) AddPickedRole(_, u, r snowflake.ID) error {
@@ -222,11 +246,15 @@ func (o *fakeOps) RemovePickedRole(_, u, r snowflake.ID) error {
 	return nil
 }
 
-func (o *fakeOps) CreateMessage(_ snowflake.ID, m discord.MessageCreate) (*discord.Message, error) {
+func (o *fakeOps) CreateMessage(c snowflake.ID, m discord.MessageCreate) (*discord.Message, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.refuse != nil {
 		return nil, o.refuse
+	}
+	if c > dmBase { // a DM channel
+		o.dms = append(o.dms, m)
+		return &discord.Message{ID: 9000}, nil
 	}
 	o.posted = append(o.posted, m)
 	return &discord.Message{ID: snowflake.ID(7000 + len(o.posted))}, nil
@@ -264,6 +292,38 @@ func (o *fakeOps) RemoveUserReaction(_, _ snowflake.ID, emoji string, u snowflak
 	defer o.mu.Unlock()
 	o.unreacted = append(o.unreacted, u.String()+":"+emoji)
 	return nil
+}
+
+func (o *fakeOps) CreateDMChannel(u snowflake.ID) (*discord.DMChannel, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.dmShut {
+		return nil, restErr(50007)
+	}
+	var dm discord.DMChannel
+	if err := json.Unmarshal([]byte(`{"id":"`+(u+dmBase).String()+`","type":1}`), &dm); err != nil {
+		return nil, err
+	}
+	return &dm, nil
+}
+
+func (o *fakeOps) CreateMessageMentioning(c snowflake.ID, m discord.MessageCreate, users []snowflake.ID) (*discord.Message, error) {
+	o.mu.Lock()
+	o.pinged = append(o.pinged, users)
+	o.mu.Unlock()
+	return o.CreateMessage(c, m)
+}
+
+func (o *fakeOps) GetMembers(_ snowflake.ID, limit int, after snowflake.ID) ([]discord.Member, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var out []discord.Member
+	for _, m := range o.listed {
+		if m.User.ID > after && len(out) < limit {
+			out = append(out, m)
+		}
+	}
+	return out, nil
 }
 
 func (o *fakeOps) GetMember(_, u snowflake.ID) (*discord.Member, error) {

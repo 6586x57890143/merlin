@@ -571,6 +571,11 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 			// for a mod, never a link. Takes the whole member: the avatar
 			// hash, the names and the join time are the signals.
 			rapsheetPlugin.HandleMemberJoin(joinCtx, guildID, e.Member)
+			// Pointed at the welcome menu, once past any membership
+			// screening (then from the update below).
+			if !e.Member.Pending {
+				rolemenusPlugin.HandleMemberJoin(joinCtx, guildID, e.Member.User.ID.String(), e.Member.User.Bot)
+			}
 		}))
 		// Counted, and nothing else: see the note on GuildRoleDelete below for
 		// why roles deliberately has no handler here.
@@ -592,6 +597,11 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 			updateCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			rolesPlugin.HandleMemberUpdate(updateCtx, e.GuildID.String(), e.Member.User.ID.String(), core.IDStrings(e.Member.RoleIDs))
+			// Menu roles whose requirement is gone go with it.
+			rolemenusPlugin.HandleMemberUpdate(updateCtx, e.GuildID.String(), e.Member.User.ID.String(), core.IDStrings(e.Member.RoleIDs))
+			if e.OldMember.Pending && !e.Member.Pending {
+				rolemenusPlugin.HandleMemberJoin(updateCtx, e.GuildID.String(), e.Member.User.ID.String(), e.Member.User.Bot)
+			}
 		}))
 	} else {
 		log.Warn("GUILD_MEMBERS not granted in the Developer Portal: " +

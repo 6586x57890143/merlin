@@ -262,6 +262,19 @@ func (o *GuildOps) CreateMessage(channelID snowflake.ID, m discord.MessageCreate
 	})
 }
 
+// CreateMessageMentioning posts m pinging exactly users and nobody else:
+// role menus' newcomer nudge, which exists to reach the member it names.
+// No roles, no @everyone, whatever m says.
+func (o *GuildOps) CreateMessageMentioning(channelID snowflake.ID, m discord.MessageCreate, users []snowflake.ID) (*discord.Message, error) {
+	if err := known(channelID); err != nil {
+		return nil, err
+	}
+	m.AllowedMentions = &discord.AllowedMentions{Parse: []discord.AllowedMentionType{}, Users: slices.Clone(users)}
+	return gated(o, opMessageSend, channelID, func() (*discord.Message, error) {
+		return o.guard.rest.CreateMessage(channelID, m)
+	})
+}
+
 func (o *GuildOps) CreateWebhook(channelID snowflake.ID, name string) (*discord.IncomingWebhook, error) {
 	if err := known(channelID); err != nil {
 		return nil, err

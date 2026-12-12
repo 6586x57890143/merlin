@@ -11,6 +11,7 @@ import (
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/rest"
+	"github.com/disgoorg/snowflake/v2"
 )
 
 // wire records what reaches Discord and answers every request with body,
@@ -179,5 +180,15 @@ func TestReactionsAndPicks(t *testing.T) {
 	}
 	if err := ops.AddMemberRole(100, 4, 5); err != nil {
 		t.Fatalf("picks used up jail's budget: %v", err)
+	}
+}
+
+// The newcomer nudge pings the members it names and nobody else.
+func TestMentioningPingsOnlyWhoItNames(t *testing.T) {
+	g, w := restGuard(fakeGate{}, `{"id":"9","channel_id":"2","content":"x","author":{"id":"3","username":"u"}}`)
+	_, err := g.For("100").CreateMessageMentioning(2, discord.MessageCreate{Content: "<@4> @everyone",
+		AllowedMentions: &discord.AllowedMentions{Parse: []discord.AllowedMentionType{discord.AllowedMentionTypeEveryone, discord.AllowedMentionTypeRoles}}}, []snowflake.ID{4})
+	if err != nil || len(w.requests) != 1 || !strings.Contains(w.requests[0], `"allowed_mentions":{"parse":[],"roles":null,"users":["4"]`) {
+		t.Fatalf("%v %v", err, w.requests)
 	}
 }

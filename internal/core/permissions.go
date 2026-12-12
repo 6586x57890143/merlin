@@ -512,6 +512,23 @@ type roleGrants interface {
 	GrantedRoleIDs(guildID string) []string
 }
 
+// RoleExists reports whether roleID is a role of guildID in the gateway
+// cache. An unreadable answer is yes: callers use it to tell a role that is
+// gone from one a member merely lacks, and "gone" is the one that lets them
+// skip a check.
+func (p *Permissions) RoleExists(guildID, roleID string) bool {
+	gid, _, err := p.guild(guildID)
+	if err != nil {
+		return true
+	}
+	rid, err := snowflake.Parse(roleID)
+	if err != nil {
+		return false
+	}
+	_, ok := p.state.Role(gid, rid)
+	return ok
+}
+
 func hasAnyRole(memberRoles, allowed []string) bool {
 	set := make(map[string]struct{}, len(allowed))
 	for _, id := range allowed {

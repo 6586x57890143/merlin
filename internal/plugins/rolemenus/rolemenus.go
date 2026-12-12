@@ -42,6 +42,9 @@ type Ops interface {
 	AddReaction(channelID, messageID snowflake.ID, emoji string) error
 	RemoveUserReaction(channelID, messageID snowflake.ID, emoji string, userID snowflake.ID) error
 	GetMember(guildID, userID snowflake.ID) (*discord.Member, error)
+	GetMembers(guildID snowflake.ID, limit int, after snowflake.ID) ([]discord.Member, error)
+	CreateDMChannel(userID snowflake.ID) (*discord.DMChannel, error)
+	CreateMessageMentioning(channelID snowflake.ID, m discord.MessageCreate, users []snowflake.ID) (*discord.Message, error)
 }
 
 // Sentences is the roles plugin's answer to "are this member's roles on
@@ -86,6 +89,12 @@ type Plugin struct {
 	// seeded is, per menu, the message and emoji last seeded in full, so a
 	// redraw that changes no emoji adds no reactions.
 	seeded map[int64]string
+	// roleExists is core.Permissions.RoleExists, for the same reason.
+	roleExists func(guildID, roleID string) bool
+	// afterFunc is time.AfterFunc, injectable: the newcomer nudge batches
+	// joins and tidies its post away on timers.
+	afterFunc func(d time.Duration, f func()) *time.Timer
+	welcome   welcomeState
 	// fetch reads a banner upload from Discord's CDN, bounded.
 	fetch func(ctx context.Context, url string) ([]byte, error)
 
@@ -119,6 +128,8 @@ func New(store Store, ops func(guildID string) Ops, settings Settings, sentences
 		hash:      maphash.MakeSeed(),
 		throttle:  map[string]*bucket{},
 		seeded:    map[int64]string{},
+		afterFunc: time.AfterFunc,
+		welcome:   welcomeState{pending: map[string][]string{}},
 	}
 }
 
@@ -134,6 +145,9 @@ func (p *Plugin) Init(deps core.Deps) error {
 	}
 	if p.authorize == nil && deps.Perms != nil {
 		p.authorize = deps.Perms.AuthorizeMember
+	}
+	if p.roleExists == nil && deps.Perms != nil {
+		p.roleExists = deps.Perms.RoleExists
 	}
 	p.registerCommands()
 	return nil
@@ -266,6 +280,9 @@ func (p *Plugin) Help() core.Help {
 			"pick an option to get its roles. on most menus picking it again takes them off; some only hand roles out, " +
 			"and some keep you to one choice, like a faction, swapping your old pick for the new one and sometimes asking you to wait before switching again. " +
 			"some options need another role first. i never hand out a role that can moderate or manage anything, " +
-			"and while your roles are on hold (jail, vacation, the zip bag) menus can't change them.",
+			"and while your roles are on hold (jail, vacation, the zip bag) menus can't change them. " +
+			"if you lose the role an option needed, the roles that hung on it go too. " +
+			"a server can point newcomers at one menu: i send a DM, or a short nudge in a channel if your DMs are shut. " +
+			"mods can move someone with `/rolemenus move` or take a menu's roles off them with `/rolemenus clear`.",
 	}
 }
