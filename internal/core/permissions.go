@@ -174,6 +174,19 @@ func NewPermissions(state cache.Caches, settings GuildAuthData, bootstrap ...str
 //     ours.
 //  3. Allow: independent of tier, so a specific role/user can be granted
 //     exactly one action without becoming a full mod or admin.
+// AuthorizeMember is Authorize for a member met outside an interaction: a
+// reaction on a role menu, which the router never sees, still answers to
+// the guild's deny and allow lists for the action.
+func (p *Permissions) AuthorizeMember(guildID string, m discord.Member, spec PermSpec) error {
+	if m.User.ID == 0 {
+		return ErrForbidden{Reason: "member has no user identity"}
+	}
+	// The Administrator bit is left out: a reaction carries no resolved
+	// permissions, and only tiers above public ever read it.
+	who := &invoker{userID: m.User.ID.String(), roles: IDStrings(m.RoleIDs)}
+	return p.authorize(guildID, who, spec)
+}
+
 func (p *Permissions) Authorize(ix *Ix, spec PermSpec) error {
 	var who *invoker
 	if m := ix.Member(); m != nil {
@@ -446,6 +459,57 @@ func (p *Permissions) BareRole(guildID, targetRoleID string) error {
 		return ErrForbidden{Reason: "the role carries permissions"}
 	}
 	return nil
+}
+
+// elevatedPermissions are the bits that make a role a lever over other
+// members or the server itself. A role carrying any of them is never one a
+// member may hand themselves (PickableRole), however an admin set the menu
+// up: a self-serve role is for belonging, and one edit to a role's
+// permissions in Discord must not turn a colour role into a ban button.
+const elevatedPermissions = discord.PermissionAdministrator | discord.PermissionManageGuild |
+	discord.PermissionManageRoles | discord.PermissionManageChannels | discord.PermissionManageMessages |
+	discord.PermissionManageWebhooks | discord.PermissionManageGuildExpressions | discord.PermissionManageEvents |
+	discord.PermissionManageThreads | discord.PermissionManageNicknames | discord.PermissionBanMembers |
+	discord.PermissionKickMembers | discord.PermissionModerateMembers | discord.PermissionMentionEveryone |
+	discord.PermissionViewAuditLog | discord.PermissionViewGuildInsights | discord.PermissionMoveMembers |
+	discord.PermissionMuteMembers | discord.PermissionDeafenMembers
+
+// PickableRole reports whether a member may give themselves targetRoleID
+// from a role menu: merlin can manage it (CanManageRole), it is not
+// @everyone, and it carries none of elevatedPermissions. Checked when the
+// role is put on a menu and again at every pick, from the gateway cache,
+// because the role can change in between.
+func (p *Permissions) PickableRole(guildID, targetRoleID string) error {
+	if err := p.CanManageRole(guildID, targetRoleID); err != nil {
+		return err
+	}
+	gid, _, err := p.guild(guildID)
+	if err != nil {
+		return err
+	}
+	rid, _ := snowflake.Parse(targetRoleID) // CanManageRole parsed it
+	r, ok := p.state.Role(gid, rid)
+	switch {
+	case !ok:
+		return ErrForbidden{Reason: "target role not found in guild"}
+	case rid == gid:
+		return ErrForbidden{Reason: "@everyone can't be picked"}
+	case r.Permissions&elevatedPermissions != 0:
+		return ErrForbidden{Reason: "the role carries moderation or management permissions"}
+	case slices.Contains(p.settings.ModRoleIDs(guildID), targetRoleID):
+		// merlin's own levers carry no Discord bit at all.
+		return ErrForbidden{Reason: "the role is one of merlin's mod roles"}
+	}
+	if g, ok := p.settings.(roleGrants); ok && slices.Contains(g.GrantedRoleIDs(guildID), targetRoleID) {
+		return ErrForbidden{Reason: "the role is on a command's allow list"}
+	}
+	return nil
+}
+
+// roleGrants is the optional part of GuildAuthData PickableRole reads:
+// every role some action's allow list names.
+type roleGrants interface {
+	GrantedRoleIDs(guildID string) []string
 }
 
 func hasAnyRole(memberRoles, allowed []string) bool {

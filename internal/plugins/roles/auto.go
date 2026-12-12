@@ -264,3 +264,12 @@ func (p *Plugin) jailAutomatic(ctx context.Context, guildID, userID string, dura
 	p.publishResentenced(ctx, guildID, userID, core.ActorSystem, reason, duration)
 	return nil
 }
+
+// Restricted reports whether userID's roles are on hold in guildID: a jail,
+// a vacation or a zip, in effect or waiting for them to arrive. Role menus
+// ask before handing anything out (rolemenus.Sentences), since a role given
+// now would be one the release snapshot does not know about.
+func (p *Plugin) Restricted(ctx context.Context, guildID, userID string) (bool, error) {
+	_, ok, err := p.store.GetJail(ctx, guildID, userID)
+	return ok, err
+}

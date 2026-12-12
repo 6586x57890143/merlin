@@ -151,3 +151,33 @@ func TestJournalRecordsWhatAnOverwriteSet(t *testing.T) {
 		t.Fatalf("journal got %q", j.details)
 	}
 }
+
+// A reaction's emoji reaches Discord as one path segment, keycaps and
+// custom emoji included, and a role menu's picks never touch the budget
+// jail and grants share.
+func TestReactionsAndPicks(t *testing.T) {
+	g, w := restGuard(fakeGate{}, `{}`)
+	ops := g.For("100")
+	for _, e := range []string{"#️⃣", "crow:123456789012345678"} {
+		if err := ops.AddReaction(2, 3, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ops.RemoveUserReaction(2, 3, "🦉", 4); err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(w.requests, "\n")
+	for _, want := range []string{"/channels/2/messages/3/reactions/%23%EF%B8%8F%E2%83%A3/@me", "/reactions/crow:123456789012345678/@me", "/reactions/%F0%9F%A6%89/4"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("no %s in\n%s", want, all)
+		}
+	}
+	for range opCaps[opMemberRoleAdd] + 1 {
+		if err := ops.AddPickedRole(100, 4, 5); err != nil {
+			t.Fatalf("picks share jail's budget: %v", err)
+		}
+	}
+	if err := ops.AddMemberRole(100, 4, 5); err != nil {
+		t.Fatalf("picks used up jail's budget: %v", err)
+	}
+}

@@ -80,7 +80,10 @@ func SelfID(token string) (snowflake.ID, error) {
 // Both come from Granted, so merlin never asks for one the portal has not
 // switched on, which is what Discord answers with close code 4014.
 func GatewayIntents(intents Intents) gateway.Intents {
-	want := gateway.IntentGuilds | gateway.IntentGuildVoiceStates | gateway.IntentGuildMessages | gateway.IntentGuildModeration
+	// GUILD_MESSAGE_REACTIONS is not privileged: reaction role menus
+	// (internal/plugins/rolemenus) read it, everything else ignores it.
+	want := gateway.IntentGuilds | gateway.IntentGuildVoiceStates | gateway.IntentGuildMessages | gateway.IntentGuildModeration |
+		gateway.IntentGuildMessageReactions
 	if intents.Members {
 		want |= gateway.IntentGuildMembers
 	}

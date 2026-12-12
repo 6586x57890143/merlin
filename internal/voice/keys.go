@@ -191,6 +191,19 @@ const (
 	KeyZipNudge     Key = "zip.nudge"
 	KeyZipStaffBag  Key = "zip.staff_bag"
 	KeyZipBusy      Key = "zip.busy"
+
+	// Role menus (internal/plugins/rolemenus), said privately to whoever
+	// picked. changed and unchanged lead a list of the roles that moved,
+	// which is code-authored, not voiced: a line that named roles itself
+	// could name the wrong ones. The rest say why nothing happened.
+	KeyRoleMenuChanged    Key = "rolemenus.changed"
+	KeyRoleMenuUnchanged  Key = "rolemenus.unchanged"
+	KeyRoleMenuCooldown   Key = "rolemenus.cooldown"
+	KeyRoleMenuNeeds      Key = "rolemenus.needs"
+	KeyRoleMenuFull       Key = "rolemenus.full"
+	KeyRoleMenuRestricted Key = "rolemenus.restricted"
+	KeyRoleMenuRefused    Key = "rolemenus.refused"
+	KeyRoleMenuSlow       Key = "rolemenus.slow"
 )
 
 // Register is how much personality a surface gets.
@@ -623,6 +636,29 @@ var specs = map[Key]spec{
 	KeyZipStaffBag:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're in the server's own bag, which staff closed. that one's theirs to open"},
 	KeyZipBusy:          {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i'm already letting you out. give it a moment"},
 	KeyZipOff:           {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no rezippening in this server"},
+	KeyRoleMenuChanged:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "done. here's what changed"},
+	KeyRoleMenuUnchanged:  {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "nothing to change: you already have that"},
+	KeyRoleMenuRestricted: {register: RegisterPlain, maxLen: maxEmbedDescription, fallback: "your roles are on hold right now, so i can't change them. they come back as they were"},
+	KeyRoleMenuRefused:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i can't hand that one out. an admin needs to look at this menu"},
+	KeyRoleMenuSlow:       {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "that's a lot of changes at once. give it a minute"},
+	KeyRoleMenuCooldown: {
+		register: RegisterPlayful,
+		required: []string{"when"},
+		maxLen:   maxEmbedDescription,
+		fallback: "you switched not long ago. you can switch again {when}",
+	},
+	KeyRoleMenuNeeds: {
+		register: RegisterPlayful,
+		required: []string{"roles"},
+		maxLen:   maxEmbedDescription,
+		fallback: "that one needs {roles} first",
+	},
+	KeyRoleMenuFull: {
+		register: RegisterPlayful,
+		required: []string{"max"},
+		maxLen:   maxEmbedDescription,
+		fallback: "you can hold {max} from this menu. take one off first",
+	},
 	KeyZipCountdown: {
 		register: RegisterPlayful,
 		required: []string{"when"},
