@@ -573,9 +573,7 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 			rapsheetPlugin.HandleMemberJoin(joinCtx, guildID, e.Member)
 			// Pointed at the welcome menu, once past any membership
 			// screening (then from the update below).
-			if !e.Member.Pending {
-				rolemenusPlugin.HandleMemberJoin(joinCtx, guildID, e.Member.User.ID.String(), e.Member.User.Bot)
-			}
+			rolemenusPlugin.HandleMemberJoin(joinCtx, guildID, e.Member.User.ID.String(), core.IDStrings(e.Member.RoleIDs), e.Member.User.Bot, e.Member.Pending)
 		}))
 		// Counted, and nothing else: see the note on GuildRoleDelete below for
 		// why roles deliberately has no handler here.
@@ -598,10 +596,8 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 			defer cancel()
 			rolesPlugin.HandleMemberUpdate(updateCtx, e.GuildID.String(), e.Member.User.ID.String(), core.IDStrings(e.Member.RoleIDs))
 			// Menu roles whose requirement is gone go with it.
-			rolemenusPlugin.HandleMemberUpdate(updateCtx, e.GuildID.String(), e.Member.User.ID.String(), core.IDStrings(e.Member.RoleIDs))
-			if e.OldMember.Pending && !e.Member.Pending {
-				rolemenusPlugin.HandleMemberJoin(updateCtx, e.GuildID.String(), e.Member.User.ID.String(), e.Member.User.Bot)
-			}
+			// and a member through screening gets the newcomer nudge.
+			rolemenusPlugin.HandleMemberUpdate(updateCtx, e.GuildID.String(), e.Member.User.ID.String(), core.IDStrings(e.Member.RoleIDs), e.Member.Pending)
 		}))
 	} else {
 		log.Warn("GUILD_MEMBERS not granted in the Developer Portal: " +

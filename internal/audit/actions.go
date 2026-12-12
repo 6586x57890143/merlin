@@ -190,6 +190,8 @@ var actions = map[string]meta{
 	"rolemenus.joined":              {title: "Faction joined", color: core.ColorSuccess},
 	"rolemenus.switched":            {title: "Faction switched", color: core.ColorInfo},
 	"rolemenus.left":                {title: "Faction left", color: core.ColorInfo},
+	"rolemenus.moved":               {title: "Role menu roles given by a moderator", color: core.ColorInfo},
+	"rolemenus.cleared":             {title: "Role menu roles taken by a moderator", color: core.ColorWarning},
 	"rolemenus.adopted":             {title: "Faction holders adopted", color: core.ColorInfo},
 	"rolemenus.restored":            {title: "Faction roles given back", color: core.ColorInfo},
 	"rolemenus.requirement_lost":    {title: "Role menu: roles taken with their requirement", color: core.ColorWarning},

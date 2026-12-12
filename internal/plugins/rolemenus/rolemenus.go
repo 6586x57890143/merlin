@@ -44,6 +44,7 @@ type Ops interface {
 	GetMember(guildID, userID snowflake.ID) (*discord.Member, error)
 	GetMembers(guildID snowflake.ID, limit int, after snowflake.ID) ([]discord.Member, error)
 	CreateDMChannel(userID snowflake.ID) (*discord.DMChannel, error)
+	SendWelcomeDM(channelID snowflake.ID, m discord.MessageCreate) (*discord.Message, error)
 	CreateMessageMentioning(channelID snowflake.ID, m discord.MessageCreate, users []snowflake.ID) (*discord.Message, error)
 }
 
@@ -95,6 +96,12 @@ type Plugin struct {
 	// joins and tidies its post away on timers.
 	afterFunc func(d time.Duration, f func()) *time.Timer
 	welcome   welcomeState
+	// canModerate is core.Permissions.CanModerate, for /rolemenus move and
+	// clear. nil allows (tests without a cache).
+	canModerate func(guildID string, actor *core.Actor, targetUserID string, targetRoleIDs []string) error
+	busy        sync.Map // bulk job key -> running
+	enforcing   sync.Map // guild:user -> a requirement check is scheduled
+	strips      guildBuckets
 	// fetch reads a banner upload from Discord's CDN, bounded.
 	fetch func(ctx context.Context, url string) ([]byte, error)
 
@@ -146,6 +153,9 @@ func (p *Plugin) Init(deps core.Deps) error {
 	if p.authorize == nil && deps.Perms != nil {
 		p.authorize = deps.Perms.AuthorizeMember
 	}
+	if p.canModerate == nil && deps.Perms != nil {
+		p.canModerate = deps.Perms.CanModerate
+	}
 	if p.roleExists == nil && deps.Perms != nil {
 		p.roleExists = deps.Perms.RoleExists
 	}
@@ -173,6 +183,9 @@ func (p *Plugin) ForgetGuild(guildID string) {
 		delete(p.byMessage, core.ID(m.MessageID))
 	}
 	delete(p.menus, guildID)
+	p.welcome.mu.Lock()
+	delete(p.welcome.pending, guildID)
+	p.welcome.mu.Unlock()
 }
 
 // reload replaces guildID's cached menus with what is stored.
@@ -281,7 +294,7 @@ func (p *Plugin) Help() core.Help {
 			"and some keep you to one choice, like a faction, swapping your old pick for the new one and sometimes asking you to wait before switching again. " +
 			"some options need another role first. i never hand out a role that can moderate or manage anything, " +
 			"and while your roles are on hold (jail, vacation, the zip bag) menus can't change them. " +
-			"if you lose the role an option needed, the roles that hung on it go too. " +
+			"on menus set that way, if you lose the role an option needed, the roles that hung on it go too. " +
 			"a server can point newcomers at one menu: i send a DM, or a short nudge in a channel if your DMs are shut. " +
 			"mods can move someone with `/rolemenus move` or take a menu's roles off them with `/rolemenus clear`.",
 	}

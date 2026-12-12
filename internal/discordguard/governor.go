@@ -81,6 +81,9 @@ var opCaps = map[string]int{
 	// was refused or swapped out.
 	opReactionAdd:    300,
 	opReactionRemove: 3000,
+	// Role menus' newcomer DMs and channel nudges: their own budget, so a
+	// steady stream of joins cannot starve every other post the guild has.
+	opWelcome: 60,
 }
 
 const (
@@ -107,6 +110,7 @@ const (
 	opReactionAdd        = "message.react"
 	opReactionRemove     = "message.unreact"
 	opMemberKick         = "member.kick"
+	opWelcome            = "message.welcome"
 )
 
 // capWindow is the period each cap is denominated over. Buckets refill

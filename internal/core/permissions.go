@@ -174,19 +174,6 @@ func NewPermissions(state cache.Caches, settings GuildAuthData, bootstrap ...str
 //     ours.
 //  3. Allow: independent of tier, so a specific role/user can be granted
 //     exactly one action without becoming a full mod or admin.
-// AuthorizeMember is Authorize for a member met outside an interaction: a
-// reaction on a role menu, which the router never sees, still answers to
-// the guild's deny and allow lists for the action.
-func (p *Permissions) AuthorizeMember(guildID string, m discord.Member, spec PermSpec) error {
-	if m.User.ID == 0 {
-		return ErrForbidden{Reason: "member has no user identity"}
-	}
-	// The Administrator bit is left out: a reaction carries no resolved
-	// permissions, and only tiers above public ever read it.
-	who := &invoker{userID: m.User.ID.String(), roles: IDStrings(m.RoleIDs)}
-	return p.authorize(guildID, who, spec)
-}
-
 func (p *Permissions) Authorize(ix *Ix, spec PermSpec) error {
 	var who *invoker
 	if m := ix.Member(); m != nil {
@@ -200,6 +187,19 @@ func (p *Permissions) Authorize(ix *Ix, spec PermSpec) error {
 		who = &invoker{userID: m.User.ID.String(), roles: roles, administrator: m.Permissions.Has(discord.PermissionAdministrator)}
 	}
 	return p.authorize(ix.GuildID, who, spec)
+}
+
+// AuthorizeMember is Authorize for a member met outside an interaction: a
+// reaction on a role menu, which the router never sees, still answers to
+// the guild's deny and allow lists for the action.
+func (p *Permissions) AuthorizeMember(guildID string, m discord.Member, spec PermSpec) error {
+	if m.User.ID == 0 {
+		return ErrForbidden{Reason: "member has no user identity"}
+	}
+	// The Administrator bit is left out: a reaction carries no resolved
+	// permissions, and only tiers above public ever read it.
+	who := &invoker{userID: m.User.ID.String(), roles: IDStrings(m.RoleIDs)}
+	return p.authorize(guildID, who, spec)
 }
 
 // Allows is whether Authorize would let ix through spec.
@@ -513,13 +513,13 @@ type roleGrants interface {
 }
 
 // RoleExists reports whether roleID is a role of guildID in the gateway
-// cache. An unreadable answer is yes: callers use it to tell a role that is
-// gone from one a member merely lacks, and "gone" is the one that lets them
-// skip a check.
+// cache. An unreadable answer is no: callers use it to tell a role that is
+// gone from one a member merely lacks, and "gone" is the answer that makes
+// them skip a check that would take something away.
 func (p *Permissions) RoleExists(guildID, roleID string) bool {
 	gid, _, err := p.guild(guildID)
 	if err != nil {
-		return true
+		return false
 	}
 	rid, err := snowflake.Parse(roleID)
 	if err != nil {

@@ -1,6 +1,8 @@
 package rolemenus
 
 import (
+	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/snowflake/v2"
 
+	"github.com/6586x57890143/merlin/internal/core"
 	"github.com/6586x57890143/merlin/internal/core/paneltest"
 )
 
@@ -48,11 +51,11 @@ func welcomeRig(t *testing.T) (*rig, Menu, *timers) {
 // A newcomer is DMed a link to the card.
 func TestANewcomerIsPointedAtTheMenuByDM(t *testing.T) {
 	r, _, _ := welcomeRig(t)
-	r.p.HandleMemberJoin(ctx, guild, user, false)
+	r.p.HandleMemberJoin(ctx, guild, user, nil, false, false)
 	if len(r.ops.dms) != 1 || !strings.Contains(r.ops.dms[0].Content, "Pick a side") {
 		t.Fatalf("dms %+v", r.ops.dms)
 	}
-	r.p.HandleMemberJoin(ctx, guild, "1002", true)
+	r.p.HandleMemberJoin(ctx, guild, "1002", nil, true, false)
 	if len(r.ops.dms) != 1 {
 		t.Fatal("a bot was welcomed")
 	}
@@ -63,8 +66,8 @@ func TestANewcomerIsPointedAtTheMenuByDM(t *testing.T) {
 func TestShutDMsFallBackToOneBatchedNudge(t *testing.T) {
 	r, m, tm := welcomeRig(t)
 	r.ops.dmShut = true
-	r.p.HandleMemberJoin(ctx, guild, "1001", false)
-	r.p.HandleMemberJoin(ctx, guild, "1002", false)
+	r.p.HandleMemberJoin(ctx, guild, "1001", nil, false, false)
+	r.p.HandleMemberJoin(ctx, guild, "1002", nil, false, false)
 	if len(r.ops.posted) != 0 {
 		t.Fatal("posted before the batch closed")
 	}
@@ -92,13 +95,13 @@ func TestShutDMsFallBackToOneBatchedNudge(t *testing.T) {
 func TestARaidIsNotWelcomed(t *testing.T) {
 	r, _, _ := welcomeRig(t)
 	for i := range welcomeBurst + 5 {
-		r.p.HandleMemberJoin(ctx, guild, snowflake.ID(5000+i).String(), false)
+		r.p.HandleMemberJoin(ctx, guild, snowflake.ID(5000+i).String(), nil, false, false)
 	}
 	if len(r.ops.dms) != welcomeBurst {
 		t.Fatalf("%d DMs", len(r.ops.dms))
 	}
 	r.now = r.now.Add(welcomeWindow)
-	r.p.HandleMemberJoin(ctx, guild, "6000", false)
+	r.p.HandleMemberJoin(ctx, guild, "6000", nil, false, false)
 	if len(r.ops.dms) != welcomeBurst+1 {
 		t.Fatal("the window never reopened")
 	}
@@ -108,9 +111,9 @@ func TestARaidIsNotWelcomed(t *testing.T) {
 func TestNoWelcomeWithoutAPostedMenu(t *testing.T) {
 	r := newRig(t)
 	m := r.menu(t, "factions", factions())
-	r.p.HandleMemberJoin(ctx, guild, user, false)
+	r.p.HandleMemberJoin(ctx, guild, user, nil, false, false)
 	_ = r.store.SetWelcome(ctx, guild, Welcome{MenuID: m.ID})
-	r.p.HandleMemberJoin(ctx, guild, user, false)
+	r.p.HandleMemberJoin(ctx, guild, user, nil, false, false)
 	if len(r.ops.dms)+len(r.ops.posted) != 0 {
 		t.Fatal("nudged towards nothing")
 	}
@@ -159,29 +162,52 @@ func TestHoldersAreAdoptedOnSight(t *testing.T) {
 	}
 }
 
-// Losing a requirement takes the menu roles that hung on it, unless
-// another menu still justifies them; a member on hold is left alone.
+// On a strict, posted menu, losing a requirement takes the menu roles that
+// hung on it after a grace, re-read from Discord, unless another menu
+// still justifies them; a member on hold, a deleted requirement, a lenient
+// or unposted menu strip nobody.
 func TestLosingARequirementTakesWhatHungOnIt(t *testing.T) {
 	r := newRig(t)
-	r.menu(t, "factions", factions())
-	owls := Spec{Requires: []string{"501"}, Options: []Option{opt("o1", "Owl ranks", "601"), opt("o2", "Night owls", "602")}}
-	r.menu(t, "owl-ranks", owls)
+	tm := &timers{}
+	r.p.afterFunc = tm.after
+	f := r.menu(t, "factions", factions())
+	owls := Spec{Requires: []string{"501"}, Strict: true, Options: []Option{opt("o1", "Owl ranks", "601"), opt("o2", "Night owls", "602")}}
+	o := r.menu(t, "owl-ranks", owls)
 	r.menu(t, "shared", Spec{Options: []Option{opt("o1", "Shared", "602")}})
+	update := func(roles ...snowflake.ID) {
+		r.ops.members[user] = &discord.Member{User: discord.User{ID: 1001}, RoleIDs: roles}
+		r.p.HandleMemberUpdate(ctx, guild, user, core.IDStrings(roles), false)
+		tm.fire()
+	}
 
-	r.p.HandleMemberUpdate(ctx, guild, user, []string{"501", "601"})
+	update(601) // not posted yet: a draft strips nobody
+	if len(r.ops.removed) != 0 {
+		t.Fatal("an unposted menu stripped a member")
+	}
+	_ = r.store.SetPosted(ctx, guild, o.ID, "300", "701")
+	_ = r.p.reload(ctx, guild)
+
+	update(501, 601)
 	if len(r.ops.removed) != 0 {
 		t.Fatal("took roles from a member who meets the requirement")
 	}
-	r.p.HandleMemberUpdate(ctx, guild, user, []string{"601", "602"})
-	if !slices.Equal(r.ops.removed, []string{"1001:601"}) {
-		t.Fatalf("removed %v", r.ops.removed)
+	_ = r.store.SetPick(ctx, guild, Pick{MenuID: f.ID, UserID: user, OptionKey: "o1", PickedAt: r.now})
+	update(601, 602)
+	if !slices.Equal(r.ops.removed, []string{"1001:601"}) || !strings.Contains(r.audit.all(), "rolemenus.requirement_lost") {
+		t.Fatalf("removed %v\n%s", r.ops.removed, r.audit.all())
 	}
-	if !strings.Contains(r.audit.all(), "rolemenus.requirement_lost") {
-		t.Fatal(r.audit.all())
-	}
+
+	// The requirement came back within the grace: nothing goes.
 	r.ops.removed = nil
+	r.ops.members[user] = &discord.Member{User: discord.User{ID: 1001}, RoleIDs: []snowflake.ID{501, 601}}
+	r.p.HandleMemberUpdate(ctx, guild, user, []string{"601"}, false)
+	tm.fire()
+	if len(r.ops.removed) != 0 {
+		t.Fatal("acted on the event instead of the member as they are now")
+	}
+
 	r.held.held[user] = true
-	r.p.HandleMemberUpdate(ctx, guild, user, []string{"601"})
+	update(601)
 	if len(r.ops.removed) != 0 {
 		t.Fatal("touched a jailed member")
 	}
@@ -189,14 +215,46 @@ func TestLosingARequirementTakesWhatHungOnIt(t *testing.T) {
 	// A requirement naming a deleted role strips nobody.
 	r.held.held[user] = false
 	r.p.roleExists = func(_, id string) bool { return id != "501" }
-	r.p.HandleMemberUpdate(ctx, guild, user, []string{"601"})
+	update(601)
 	if len(r.ops.removed) != 0 {
 		t.Fatal("a deleted requirement stripped a member")
 	}
+
+	// A lenient menu keeps roles whatever happens to its requirement.
+	r.p.roleExists = nil
+	o, _ = r.p.stored(ctx, guild, o.ID)
+	o.Strict = false
+	_, _ = r.store.SaveMenu(ctx, o)
+	_ = r.p.reload(ctx, guild)
+	update(601)
+	if len(r.ops.removed) != 0 {
+		t.Fatal("a lenient menu took a role back")
+	}
 }
 
-// A moderator's move skips the cooldown and the requirements; clear takes
-// everything a menu gave. Both are audited as the moderator.
+// A burst of lost requirements is enforced on at most stripBurst members a
+// window.
+func TestRequirementEnforcementHasABrake(t *testing.T) {
+	r := newRig(t)
+	tm := &timers{}
+	r.p.afterFunc = tm.after
+	o := r.menu(t, "ranks", Spec{Requires: []string{"501"}, Strict: true, Options: []Option{opt("o1", "Rank", "601")}})
+	_ = r.store.SetPosted(ctx, guild, o.ID, "300", "701")
+	_ = r.p.reload(ctx, guild)
+	for i := range stripBurst + 5 {
+		u := snowflake.ID(5000 + i)
+		r.ops.members[u.String()] = &discord.Member{User: discord.User{ID: u}, RoleIDs: []snowflake.ID{601}}
+		r.p.HandleMemberUpdate(ctx, guild, u.String(), []string{"601"}, false)
+	}
+	tm.fire()
+	if len(r.ops.removed) != stripBurst {
+		t.Fatalf("stripped %d", len(r.ops.removed))
+	}
+}
+
+// A moderator's move skips the cooldown and keeps the member's clock;
+// clear takes everything a menu gave. Both are audited as the moderator,
+// and neither reaches somebody the moderator may not moderate.
 func TestModeratorsMoveAndClear(t *testing.T) {
 	r := newRig(t)
 	m := r.menu(t, "factions", factions())
@@ -226,6 +284,26 @@ func TestModeratorsMoveAndClear(t *testing.T) {
 		t.Fatalf("removed %v", r.ops.removed)
 	}
 
+	if p, _, _ := r.store.Pick(ctx, m.ID, user); !p.PickedAt.Equal(r.now) {
+		t.Fatalf("a move reset the cooldown clock: %+v", p)
+	}
+
+	// Somebody the moderator may not moderate.
+	r.p.canModerate = func(string, *core.Actor, string, []string) error { return errors.New("they outrank you") }
+	added := len(r.ops.added)
+	ix, wire = paneltest.IxCommand(t, op, "rolemenus", func(p map[string]any) {
+		p["data"].(map[string]any)["options"] = []any{map[string]any{"name": "move", "type": 1, "options": []any{
+			map[string]any{"name": "user", "type": 6, "value": user},
+			map[string]any{"name": "menu", "type": 3, "value": "factions"},
+			map[string]any{"name": "option", "type": 3, "value": "gulls"},
+		}}}
+	})
+	r.p.handleMove(ctx, ix)
+	if len(r.ops.added) != added || !strings.Contains(wire.All(), "outrank") {
+		t.Fatalf("moved a protected member: %s", wire.All())
+	}
+	r.p.canModerate = nil
+
 	// Unknown menu, unknown option, somebody not in the server.
 	for _, args := range [][]any{
 		{map[string]any{"name": "user", "type": 6, "value": user}, map[string]any{"name": "menu", "type": 3, "value": "nope"}, map[string]any{"name": "option", "type": 3, "value": "x"}},
@@ -251,6 +329,7 @@ func TestRestoringRecordedPicks(t *testing.T) {
 	_ = r.store.SetPick(ctx, guild, Pick{MenuID: m.ID, UserID: "1003", OptionKey: "", PickedAt: r.now})
 	r.ops.members["1001"] = &discord.Member{User: discord.User{ID: 1001}}
 	r.ops.members["1002"] = &discord.Member{User: discord.User{ID: 1002}, RoleIDs: []snowflake.ID{502}}
+	r.ops.listed = []discord.Member{*r.ops.members["1001"], *r.ops.members["1002"]}
 	ix, _ := paneltest.IxClick(t, op, setPrefix+"restore:"+id(m), nil)
 	note := r.p.restore(ctx, ix, m.ID)
 	if !slices.Equal(r.ops.added, []string{"1001:501"}) || !strings.Contains(note, "Gave 1 role back to 1 member") {
@@ -298,5 +377,72 @@ func TestAFactionMenuPageFits(t *testing.T) {
 	}
 	if n > maxComponents || len([]rune(paneltest.IxTexts(pn))) > 4000 {
 		t.Fatalf("%d components, %d characters", n, len([]rune(paneltest.IxTexts(pn))))
+	}
+}
+
+// A member in membership screening is nudged once an update shows them
+// through, not at join; somebody who already belongs is never nudged.
+func TestScreeningAndMembersWhoAlreadyBelong(t *testing.T) {
+	r, m, _ := welcomeRig(t)
+	r.p.HandleMemberJoin(ctx, guild, "1001", nil, false, true)
+	if len(r.ops.dms) != 0 {
+		t.Fatal("nudged inside screening")
+	}
+	r.p.HandleMemberUpdate(ctx, guild, "1001", nil, true)
+	r.p.HandleMemberUpdate(ctx, guild, "1001", nil, false)
+	r.p.HandleMemberUpdate(ctx, guild, "1001", nil, false)
+	if len(r.ops.dms) != 1 {
+		t.Fatalf("%d DMs after screening", len(r.ops.dms))
+	}
+	r.p.HandleMemberJoin(ctx, guild, "1002", []string{"502"}, false, false)
+	_ = r.store.SetPick(ctx, guild, Pick{MenuID: m.ID, UserID: "1003", OptionKey: "o1", PickedAt: r.now})
+	r.p.HandleMemberJoin(ctx, guild, "1003", nil, false, false)
+	if len(r.ops.dms) != 1 {
+		t.Fatal("nudged somebody who already belongs")
+	}
+}
+
+// A reaction menu's nudge links to the card; a deleted nudge channel falls
+// back to the card's own and is forgotten.
+func TestNudgeForReactionMenusAndAGoneChannel(t *testing.T) {
+	r, m, tm := welcomeRig(t)
+	m.Style = StyleReactions
+	for i := range m.Options {
+		m.Options[i].Emoji = []string{"🦉", "🐦", "🕊️"}[i]
+	}
+	if _, err := r.store.SaveMenu(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.p.reload(ctx, guild)
+	r.ops.dmShut, r.ops.goneCh = true, 350
+	r.p.HandleMemberJoin(ctx, guild, "1001", nil, false, false)
+	tm.fire()
+	if len(r.ops.posted) != 1 {
+		t.Fatalf("posted %d", len(r.ops.posted))
+	}
+	b, _ := json.Marshal(r.ops.posted[0].Components)
+	if !strings.Contains(string(b), "discord.com/channels/100/300/700") {
+		t.Fatalf("no link: %s", b)
+	}
+	if w, _, _ := r.store.Welcome(ctx, guild); w.ChannelID != "" {
+		t.Fatalf("the gone channel was kept: %+v", w)
+	}
+}
+
+// A member who switched since a restore began keeps what they switched to.
+func TestRestoreRereadsEachMember(t *testing.T) {
+	r := newRig(t)
+	m := r.menu(t, "factions", factions())
+	_ = r.store.SetPick(ctx, guild, Pick{MenuID: m.ID, UserID: "1001", OptionKey: "o1", PickedAt: r.now})
+	r.ops.listed = []discord.Member{{User: discord.User{ID: 1001}}}
+	// Switched to Crows between the listing and the restore reaching them.
+	r.ops.members["1001"] = &discord.Member{User: discord.User{ID: 1001}, RoleIDs: []snowflake.ID{502}}
+	r.store.afterPicks = func() {
+		_ = r.store.SetPick(ctx, guild, Pick{MenuID: m.ID, UserID: "1001", OptionKey: "o2", PickedAt: r.now})
+	}
+	ix, _ := paneltest.IxClick(t, op, setPrefix+"restore:"+id(m), nil)
+	r.p.restore(ctx, ix, m.ID)
+	if len(r.ops.added) != 0 {
+		t.Fatalf("gave the old faction back: %v", r.ops.added)
 	}
 }

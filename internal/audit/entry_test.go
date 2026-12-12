@@ -58,6 +58,8 @@ var callSites = []struct{ action, old, new string }{
 	{"rolemenus.role_pruned", "", `menu="factions" role=501`},
 	{"rolemenus.switched", "", `user=<@1001> menu="factions" to="Owls" from="Crows"`},
 	{"rolemenus.left", "", `user=<@1001> menu="factions" from="Crows, Owls"`},
+	{"rolemenus.moved", "", `user=<@1001> menu="colours" added=[<@&501>]`},
+	{"rolemenus.cleared", "", `user=<@1001> menu="colours" removed=[<@&501> <@&502>]`},
 	{"rolemenus.adopted", "", `menu="factions" adopted=12 conflicts=2 users=[<@1001> <@1002>]`},
 	{"rolemenus.restored", "", `menu="factions" members=3 roles=3 skipped=1`},
 	{"rolemenus.requirement_lost", "", `user=<@1001> roles=[<@&601>]`},

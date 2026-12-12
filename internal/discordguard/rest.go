@@ -270,7 +270,19 @@ func (o *GuildOps) CreateMessageMentioning(channelID snowflake.ID, m discord.Mes
 		return nil, err
 	}
 	m.AllowedMentions = &discord.AllowedMentions{Parse: []discord.AllowedMentionType{}, Users: slices.Clone(users)}
-	return gated(o, opMessageSend, channelID, func() (*discord.Message, error) {
+	return gated(o, opWelcome, channelID, func() (*discord.Message, error) {
+		return o.guard.rest.CreateMessage(channelID, m)
+	})
+}
+
+// SendWelcomeDM is role menus' newcomer DM, on the welcome budget rather
+// than the guild's shared message.send. Pings nobody.
+func (o *GuildOps) SendWelcomeDM(channelID snowflake.ID, m discord.MessageCreate) (*discord.Message, error) {
+	if err := known(channelID); err != nil {
+		return nil, err
+	}
+	m.AllowedMentions = &discord.AllowedMentions{Parse: []discord.AllowedMentionType{}}
+	return gated(o, opWelcome, channelID, func() (*discord.Message, error) {
 		return o.guard.rest.CreateMessage(channelID, m)
 	})
 }

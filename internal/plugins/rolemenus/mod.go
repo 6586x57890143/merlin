@@ -13,8 +13,9 @@ import (
 // Moderation on a person stays a command (CLAUDE.md, settings panels):
 // /rolemenus move puts a member on an option, /rolemenus clear takes every
 // role a menu gave them. Both go through apply with the moderator as
-// actor, which skips the member's throttle, requirements and cooldown and
-// nothing else: a jailed member is still left alone, a lever still refused.
+// actor, which skips the member's throttle and cooldown and nothing else:
+// requirements hold, a jailed member is still left alone, a lever still
+// refused, and the target must be somebody the moderator may moderate.
 const actionMove = "rolemenus.move"
 
 var moveSpec = core.PermSpec{Tier: core.TierMod, Action: actionMove}
@@ -76,19 +77,45 @@ func (p *Plugin) modPick(ctx context.Context, ix *core.Ix, h how) {
 		ix.Tell("✗ Bots don't pick roles.")
 		return
 	}
-	out := p.apply(ctx, pick{guildID: ix.GuildID, userID: userID, roles: core.IDStrings(mem.RoleIDs), menu: m, keys: keys, how: h, actor: ix.UserID})
+	roles := core.IDStrings(mem.RoleIDs)
+	if p.canModerate != nil {
+		if err := p.canModerate(ix.GuildID, ix.Actor(), userID, roles); err != nil {
+			ix.Tell("✗ You can't change " + core.MentionUser(userID) + "'s roles: " + err.Error())
+			return
+		}
+	}
+	out := p.apply(ctx, pick{guildID: ix.GuildID, userID: userID, roles: roles, menu: m, keys: keys, how: h, actor: ix.UserID})
+	// One-of moves are audited inside apply; a moderator changing someone
+	// else's roles on any other menu is audited here.
+	if m.Mode != ModeOne && (len(out.added) > 0 || len(out.removed) > 0) {
+		action := "rolemenus.moved"
+		if h == howRemove {
+			action = "rolemenus.cleared"
+		}
+		fields := "user=" + core.MentionUser(userID) + " menu=" + quote(m.Name)
+		if len(out.added) > 0 {
+			fields += " added=[" + core.MentionRoles(out.added) + "]"
+		}
+		if len(out.removed) > 0 {
+			fields += " removed=[" + core.MentionRoles(out.removed) + "]"
+		}
+		if err := p.audit.Record(ctx, ix.GuildID, ix.UserID, action, "", fields); err != nil {
+			p.log.Error("rolemenus: audit move", "guild", ix.GuildID, "err", err)
+		}
+	}
 	_ = ix.RespondText(core.MentionUser(userID) + ": " + p.answer(ctx, ix.GuildID, out))
 }
 
-// menuByName finds a menu by its name, or by its ID as autocomplete sends it.
+// menuByName finds a menu by its name, or by its ID as autocomplete sends
+// it (a name made of digits wins over an ID).
 func (p *Plugin) menuByName(ctx context.Context, guildID, name string) (Menu, bool) {
-	if id, err := strconv.ParseInt(name, 10, 64); err == nil {
-		return p.menu(ctx, guildID, id)
-	}
 	for _, m := range p.guildMenus(ctx, guildID) {
 		if strings.EqualFold(m.Name, name) {
 			return m, true
 		}
+	}
+	if id, err := strconv.ParseInt(name, 10, 64); err == nil {
+		return p.menu(ctx, guildID, id)
 	}
 	return Menu{}, false
 }
@@ -132,7 +159,7 @@ func (p *Plugin) autocomplete(ctx context.Context, ix *core.Ix, focused, value s
 	switch focused {
 	case "menu":
 		for _, m := range p.guildMenus(ctx, ix.GuildID) {
-			if strings.Contains(m.Name, value) && len(out) < 25 {
+			if strings.Contains(strings.ToLower(m.Name), value) && len(out) < 25 {
 				out = append(out, discord.AutocompleteChoiceString{Name: m.Name, Value: strconv.FormatInt(m.ID, 10)})
 			}
 		}

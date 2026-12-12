@@ -38,6 +38,9 @@ type memStore struct {
 	welcome  map[string]Welcome
 	failPick bool
 	failSet  bool // SetPick and SetPosted fail
+	// afterPicks runs once Picks has answered, outside the lock: a member
+	// acting while a bulk job is under way.
+	afterPicks func()
 }
 
 func newMemStore() *memStore {
@@ -153,10 +156,15 @@ func (s *memStore) SetPick(_ context.Context, _ string, p Pick) error {
 
 func (s *memStore) Picks(_ context.Context, menuID int64) ([]Pick, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	var out []Pick
 	for _, p := range s.picks[menuID] {
 		out = append(out, p)
+	}
+	f := s.afterPicks
+	s.afterPicks = nil
+	s.mu.Unlock()
+	if f != nil {
+		f()
 	}
 	return out, nil
 }
@@ -224,6 +232,7 @@ type fakeOps struct {
 	dms        []discord.MessageCreate
 	pinged     [][]snowflake.ID
 	listed     []discord.Member // GetMembers pages through these
+	goneCh     snowflake.ID     // a channel Discord says is gone
 }
 
 func (o *fakeOps) AddPickedRole(_, u, r snowflake.ID) error {
@@ -307,7 +316,14 @@ func (o *fakeOps) CreateDMChannel(u snowflake.ID) (*discord.DMChannel, error) {
 	return &dm, nil
 }
 
+func (o *fakeOps) SendWelcomeDM(c snowflake.ID, m discord.MessageCreate) (*discord.Message, error) {
+	return o.CreateMessage(c, m)
+}
+
 func (o *fakeOps) CreateMessageMentioning(c snowflake.ID, m discord.MessageCreate, users []snowflake.ID) (*discord.Message, error) {
+	if c == o.goneCh {
+		return nil, restErr(10003)
+	}
 	o.mu.Lock()
 	o.pinged = append(o.pinged, users)
 	o.mu.Unlock()

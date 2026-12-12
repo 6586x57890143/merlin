@@ -31,8 +31,10 @@ type pick struct {
 	keys  []string
 	how   how
 	// actor is a moderator moving somebody (/rolemenus move), "" for the
-	// member picking for themselves. A moderator's move skips the throttle,
-	// the requirements and the cooldown; nothing else.
+	// member picking for themselves. A moderator's move skips the throttle
+	// and the cooldown, and keeps the member's cooldown clock as it was;
+	// requirements still hold (a strict menu would take the role straight
+	// back), and so does everything else.
 	actor string
 }
 
@@ -103,11 +105,11 @@ func (p *Plugin) apply(ctx context.Context, r pick) outcome {
 	}
 	// The menu's requirement gates adding only: a member who lost it can
 	// still take the menu's roles off.
-	if r.actor == "" && len(adds) > 0 && len(m.Requires) > 0 && !holdsAny(r.roles, m.Requires) {
+	if len(adds) > 0 && len(m.Requires) > 0 && !holdsAny(r.roles, m.Requires) {
 		return outcome{key: voice.KeyRoleMenuNeeds, vars: map[string]string{"roles": mentionsOr(m.Requires)}}
 	}
 	for _, o := range adds {
-		if r.actor == "" && o.Requires != "" && !slices.Contains(r.roles, o.Requires) {
+		if o.Requires != "" && !slices.Contains(r.roles, o.Requires) {
 			return outcome{key: voice.KeyRoleMenuNeeds, vars: map[string]string{"roles": core.MentionRole(o.Requires)}}
 		}
 	}
@@ -246,6 +248,11 @@ func pickRecord(r pick, adds []Option, last Pick, hasLast bool, now time.Time) P
 	switch {
 	case len(adds) == 1:
 		rec.OptionKey = adds[0].Key
+		if r.actor != "" {
+			// A moderator's fix does not put the member under a fresh
+			// cooldown: their clock stays, or they switch freely once.
+			rec.PickedAt, rec.Adopted = last.PickedAt, last.Adopted || !hasLast
+		}
 	case hasLast:
 		rec.PickedAt, rec.Adopted = last.PickedAt, last.Adopted
 	}
