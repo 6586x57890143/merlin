@@ -28,6 +28,13 @@ func newFakeAuthData() *fakeAuthData {
 }
 
 func (f *fakeAuthData) ModRoleIDs(guildID string) []string   { return f.modRoles[guildID] }
+func (f *fakeAuthData) GrantedRoleIDs(guildID string) []string {
+	var out []string
+	for _, p := range f.policies[guildID] {
+		out = append(out, p.AllowRoleIDs...)
+	}
+	return out
+}
 func (f *fakeAuthData) AdminUserIDs(guildID string) []string { return f.admins[guildID] }
 func (f *fakeAuthData) ActionPolicy(guildID, action string) ActionPolicy {
 	byAction, ok := f.policies[guildID]
@@ -467,18 +474,25 @@ func TestAuthorizeUnknownSettingsAdmitOnlyBootstrap(t *testing.T) {
 // A role menu hands out belonging, never power: a role that can moderate or
 // manage anything is refused however low it sits, and so is @everyone.
 func TestPickableRoleRefusesLevers(t *testing.T) {
+	// 204 is a merlin mod role and 206 on an allow list: neither carries a
+	// Discord bit, both are levers.
+	auth := newFakeAuthData()
+	auth.modRoles["100"] = []string{"204"}
+	auth.policies["100"] = map[string]ActionPolicy{"roles.jail": {AllowRoleIDs: []string{"206"}}}
 	perms := NewPermissions(gatewayState(1, []discord.Role{
 		{ID: 100, Position: 0},
 		{ID: 201, Position: 1, Permissions: discord.PermissionSendMessages | discord.PermissionViewChannel},
 		{ID: 202, Position: 1, Permissions: discord.PermissionBanMembers},
 		{ID: 203, Position: 1, Permissions: discord.PermissionManageMessages},
+		{ID: 204, Position: 1},
+		{ID: 206, Position: 1},
 		{ID: 205, Position: 5},
 		{ID: 210, Position: 10},
-	}, 205), newFakeAuthData(), "")
+	}, 205), auth, "")
 	if err := perms.PickableRole("100", "201"); err != nil {
 		t.Fatalf("an ordinary role with chat permissions is pickable: %v", err)
 	}
-	for _, id := range []string{"100", "202", "203", "210", "999"} {
+	for _, id := range []string{"100", "202", "203", "204", "206", "210", "999"} {
 		if err := perms.PickableRole("100", id); err == nil {
 			t.Errorf("role %s should not be pickable", id)
 		}

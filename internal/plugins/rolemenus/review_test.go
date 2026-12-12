@@ -134,3 +134,38 @@ func TestAChainNeverShowsAReactionMenu(t *testing.T) {
 		t.Fatalf("chained into a reaction menu: %s", wire.All())
 	}
 }
+
+// A one-of pick whose record cannot be written changes nothing: it would
+// let the next switch skip the cooldown.
+func TestAPickThatCannotBeRecordedIsRefused(t *testing.T) {
+	r := newRig(t)
+	m := r.menu(t, "factions", Spec{Mode: ModeOne, Options: []Option{opt("o1", "Owls", "501")}})
+	r.store.failSet = true
+	if o := r.pick(m, nil, howToggle, "o1"); o.key != voice.KeyRoleMenuRefused || len(r.ops.added) > 0 {
+		t.Fatalf("%+v added %v", o, r.ops.added)
+	}
+}
+
+// A reaction swap that half landed keeps the reaction: taking it back
+// would come back as the member un-picking the new faction.
+func TestAHalfLandedReactionIsKept(t *testing.T) {
+	r, _ := reactionRig(t, ModeOne)
+	r.ops.failRemove = true
+	member := &discord.Member{User: discord.User{ID: who}, RoleIDs: []snowflake.ID{501}}
+	r.p.HandleReactionAdd(ctx, g, ch, msg, who, emoji("crow", 123456789012345678), member)
+	if !slices.Equal(r.ops.added, []string{"1001:502"}) || len(r.ops.unreacted) != 0 {
+		t.Fatalf("added %v unreacted %v", r.ops.added, r.ops.unreacted)
+	}
+}
+
+// Moving a card whose new place cannot be saved takes the new card down
+// and leaves the old one where it was.
+func TestAMoveThatCannotBeSavedMovesNothing(t *testing.T) {
+	r, m := reactionRig(t, ModeToggle)
+	r.store.failSet = true
+	ix, _ := paneltest.IxClick(t, op, setPrefix+"post:"+id(m), nil)
+	note := r.p.postTo(ctx, ix, m.ID, "301")
+	if !strings.Contains(note, "nothing moved") || slices.Contains(r.ops.deleted, "700") || len(r.ops.deleted) != 1 {
+		t.Fatalf("%s deleted %v", note, r.ops.deleted)
+	}
+}

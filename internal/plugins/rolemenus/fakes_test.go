@@ -36,6 +36,7 @@ type memStore struct {
 	picks    map[int64]map[string]Pick
 	welcome  map[string]Welcome
 	failPick bool
+	failSet  bool // SetPick and SetPosted fail
 }
 
 func newMemStore() *memStore {
@@ -91,6 +92,9 @@ func (s *memStore) SaveMenu(_ context.Context, m Menu) (Menu, error) {
 func (s *memStore) SetPosted(_ context.Context, _ string, id int64, ch, msg string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failSet {
+		return errors.New("postgres is down")
+	}
 	m := s.menus[id]
 	m.ChannelID, m.MessageID = ch, msg
 	s.menus[id] = m
@@ -136,6 +140,9 @@ func (s *memStore) Pick(_ context.Context, menuID int64, userID string) (Pick, b
 func (s *memStore) SetPick(_ context.Context, _ string, p Pick) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failSet {
+		return errors.New("postgres is down")
+	}
 	if s.picks[p.MenuID] == nil {
 		s.picks[p.MenuID] = map[string]Pick{}
 	}
@@ -180,18 +187,19 @@ func (s *memStore) SetWelcome(_ context.Context, guildID string, w Welcome) erro
 
 // fakeOps records what merlin did in Discord.
 type fakeOps struct {
-	mu        sync.Mutex
-	added     []string // user:role
-	removed   []string
-	posted    []discord.MessageCreate
-	updated   []discord.MessageUpdate
-	deleted   []string
-	reacted   []string
-	unreacted []string
-	failAdd   string // a role whose add Discord refuses
-	gone      bool   // UpdateMessage answers Unknown Message
-	refuse    error  // UpdateMessage and CreateMessage answer this
-	members   map[string]*discord.Member
+	mu         sync.Mutex
+	added      []string // user:role
+	removed    []string
+	posted     []discord.MessageCreate
+	updated    []discord.MessageUpdate
+	deleted    []string
+	reacted    []string
+	unreacted  []string
+	failAdd    string // a role whose add Discord refuses
+	failRemove bool   // every role removal is refused
+	gone       bool   // UpdateMessage answers Unknown Message
+	refuse     error  // UpdateMessage and CreateMessage answer this
+	members    map[string]*discord.Member
 }
 
 func (o *fakeOps) AddPickedRole(_, u, r snowflake.ID) error {
@@ -207,6 +215,9 @@ func (o *fakeOps) AddPickedRole(_, u, r snowflake.ID) error {
 func (o *fakeOps) RemovePickedRole(_, u, r snowflake.ID) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.failRemove {
+		return errors.New("missing access")
+	}
 	o.removed = append(o.removed, u.String()+":"+r.String())
 	return nil
 }

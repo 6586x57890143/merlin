@@ -496,8 +496,20 @@ func (p *Permissions) PickableRole(guildID, targetRoleID string) error {
 		return ErrForbidden{Reason: "@everyone can't be picked"}
 	case r.Permissions&elevatedPermissions != 0:
 		return ErrForbidden{Reason: "the role carries moderation or management permissions"}
+	case slices.Contains(p.settings.ModRoleIDs(guildID), targetRoleID):
+		// merlin's own levers carry no Discord bit at all.
+		return ErrForbidden{Reason: "the role is one of merlin's mod roles"}
+	}
+	if g, ok := p.settings.(roleGrants); ok && slices.Contains(g.GrantedRoleIDs(guildID), targetRoleID) {
+		return ErrForbidden{Reason: "the role is on a command's allow list"}
 	}
 	return nil
+}
+
+// roleGrants is the optional part of GuildAuthData PickableRole reads:
+// every role some action's allow list names.
+type roleGrants interface {
+	GrantedRoleIDs(guildID string) []string
 }
 
 func hasAnyRole(memberRoles, allowed []string) bool {

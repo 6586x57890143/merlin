@@ -118,11 +118,14 @@ func (p *Plugin) react(ctx context.Context, guildID, channelID, messageID, userI
 	}
 	out := p.apply(ctx, pick{guildID: g, userID: userID.String(), roles: core.IDStrings(member.RoleIDs), menu: m, keys: []string{o.Key}, how: h})
 	switch {
-	case h == howAdd && (out.refused() || out.err != nil):
+	case h == howAdd && (out.refused() || (out.err != nil && len(out.added) == 0)):
 		// The reaction says the member holds it; they don't, so it goes.
+		// Not after a partial pick: the removal event would come back as
+		// the member un-picking what did land.
 		unreact(reactionKey(o.Emoji))
-	case h == howAdd:
-		// A one-of swap: the reactions for what was taken out go too.
+	case h == howAdd && out.err == nil:
+		// A one-of swap: the reactions for what was taken out go too
+		// (not when a removal failed: those roles are still held).
 		for _, left := range out.left {
 			if left.Key != o.Key {
 				unreact(reactionKey(left.Emoji))

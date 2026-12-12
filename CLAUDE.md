@@ -317,13 +317,14 @@ CI (`.github/workflows/ci.yml`): vet, lint, race tests, govulncheck, gitleaks, D
 - Cards members pick their own roles from: `buttons|dropdown|reactions`, mode `toggle|one|add_only`. Built on `/rolemenus settings`; never imports roles (`Sentences` seam, `roles.Restricted`).
 - A menu's definition is one JSONB `spec`, saved whole under a **version check** (`ErrConflict`); the banner lives apart, never on the click path.
 - **Every pick goes through `apply`**, refusing whole or acting whole: throttle, `Restricted` (error = refused), requirements, cooldown, then `PickableRole` **at pick time** on every role added or taken. New roles first, then removals.
-- `PickableRole`: manageable, not @everyone, no `elevatedPermissions`. Also checked when an option is saved.
+- `PickableRole`: manageable, not @everyone, no `elevatedPermissions`, **not a merlin mod role nor on any allow list** (`GrantedRoleIDs`). Also checked when an option is saved.
+- The one-of record is written **before** roles move (unwritable = refused) and put back if nothing landed.
 - CustomIDs carry menu ID and option **key**, never the message; keys are never reused (`LastKey`). A CustomID naming another guild's menu finds nothing.
 - `one` menus keep `rolemenu_picks`: leaving keeps the row's time, so leaving never resets the cooldown; adopted rows switch freely.
 - Picks use their own guard budget (`AddPickedRole`, `member.role.pick`), never jail's.
 - Every edit is validated against Discord's limits (`validate`, `fits`) before saving; a card Discord refuses as invalid (50035) on redraw **undoes the edit**; any other redraw failure keeps it. A card deleted in Discord is forgotten, not an error.
 - Dropdown cards carry a remove button (`clearKey`, "Leave" on `one`): a select can't be picked twice in a row. Picking the held option while holding another finishes a half-failed swap. A menu's requirement gates adding only. Chains never lead to a reaction menu.
-- Banners are re-encoded with the stdlib (`cleanBanner`), stripping metadata; GIFs keep their frames.
+- Banners are re-encoded with the stdlib (`cleanBanner`), stripping metadata; JPEG stays JPEG, GIFs keep their frames, counted from the block structure (`gifFrames`) **before** `DecodeAll`. A cleaned banner past `maxBannerBytes` is refused.
 - Reactions: `GUILD_MESSAGE_REACTIONS` (not privileged); one map read on `byMessage` before anything; **the deny list by hand** (`AuthorizeMember`), since the router never sees them. Matched by custom emoji ID or by unicode without U+FE0F (`matchKey`). Seeded only when the emoji set changed (`seeded`). A refused reaction is taken back; a `one` swap takes back the old one.
 - Member picks are not audited one by one (Discord's audit log gets `pickReason`); `one` joins, switches and leaves are, as `ActorSystem` so they batch, and every config change is.
 

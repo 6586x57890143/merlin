@@ -520,6 +520,18 @@ func (s *Store) ActionPolicy(guildID, action string) core.ActionPolicy {
 	}
 }
 
+// GrantedRoleIDs is every role on any action's allow list in guildID: roles
+// that carry merlin permissions without any Discord permission bit, which
+// core.Permissions.PickableRole therefore refuses to hand out.
+func (s *Store) GrantedRoleIDs(guildID string) []string {
+	gc := s.guild(guildID)
+	var out []string
+	for _, o := range gc.overrides {
+		out = append(out, o.RoleIDs...)
+	}
+	return out
+}
+
 // DisabledPlugins returns the plugin Name()s disabled in guildID.
 func (s *Store) DisabledPlugins(guildID string) []string {
 	return s.guild(guildID).settings.DisabledPlugins

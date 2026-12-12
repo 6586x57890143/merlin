@@ -164,14 +164,19 @@ func TestCleanBannerStripsMetadata(t *testing.T) {
 	exif := append([]byte{0xFF, 0xE1, 0x00, 0x16}, []byte("Exif\x00\x00GPS 51.5N 0.1W")...)
 	tagged := append(append(append([]byte{}, jpg.Bytes()[:2]...), exif...), jpg.Bytes()[2:]...)
 	out, name, err := cleanBanner(tagged)
-	if err != nil || name != "banner.png" {
+	if err != nil || name != "banner.jpg" {
 		t.Fatalf("%v %s", err, name)
 	}
 	if bytes.Contains(out, []byte("GPS")) || bytes.Contains(out, []byte("Exif")) {
 		t.Fatal("metadata survived")
 	}
-	if _, err := png.Decode(bytes.NewReader(out)); err != nil {
+	if _, err := jpeg.Decode(bytes.NewReader(out)); err != nil {
 		t.Fatal(err)
+	}
+	var pngIn bytes.Buffer
+	_ = png.Encode(&pngIn, img)
+	if _, name, err := cleanBanner(pngIn.Bytes()); err != nil || name != "banner.png" {
+		t.Fatalf("png: %v %s", err, name)
 	}
 
 	pal := image.NewPaletted(image.Rect(0, 0, 4, 4), color.Palette{color.Black, color.White})
@@ -196,3 +201,27 @@ func TestCleanBannerStripsMetadata(t *testing.T) {
 		t.Fatal("an oversized GIF canvas accepted")
 	}
 }
+
+// A GIF of many frames that compress to nothing is refused from its block
+// structure, before DecodeAll allocates every frame.
+func TestAGIFBombIsRefusedBeforeDecoding(t *testing.T) {
+	frame := image.NewPaletted(image.Rect(0, 0, 1024, 1024), color.Palette{color.Black, color.White})
+	g := &gif.GIF{}
+	for range maxGIFFrames + 1 {
+		g.Image, g.Delay = append(g.Image, frame), append(g.Delay, 1)
+	}
+	var bomb bytes.Buffer
+	if err := gif.EncodeAll(&bomb, g); err != nil {
+		t.Fatal(err)
+	}
+	if frames, _, err := gifFrames(bomb.Bytes()); err != nil || frames != maxGIFFrames+1 {
+		t.Fatalf("counted %d: %v", frames, err)
+	}
+	if _, _, err := cleanBanner(bomb.Bytes()); err == nil || !strings.Contains(err.Error(), "too heavy") {
+		t.Fatalf("bomb accepted: %v", err)
+	}
+	if _, _, err := gifFrames(bomb.Bytes()[:bomb.Len()/2]); err == nil {
+		t.Fatal("a cut-short GIF passed")
+	}
+}
+

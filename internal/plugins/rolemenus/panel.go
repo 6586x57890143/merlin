@@ -576,13 +576,19 @@ func (p *Plugin) postTo(ctx context.Context, ix *core.Ix, id int64, channelID st
 	if err != nil {
 		return "✗ Could not post in " + core.MentionChannel(channelID) + ": " + err.Error() + ". Check merlin can see the channel and send there."
 	}
+	// Remembered before the old card goes: a failed save takes the new
+	// card back down and leaves the old one working.
+	ops := p.ops(ix.GuildID)
+	if err := p.store.SetPosted(ctx, ix.GuildID, id, channelID, msgID); err != nil {
+		if derr := ops.DeleteMessage(core.ID(channelID), core.ID(msgID)); derr != nil {
+			p.log.Info("rolemenus: take back unsaved card", "menu", id, "err", derr)
+		}
+		return "✗ Could not save where the card is (" + err.Error() + "), so nothing moved."
+	}
 	if m.Posted() {
-		if err := p.ops(ix.GuildID).DeleteMessage(core.ID(m.ChannelID), core.ID(m.MessageID)); err != nil && !core.IsUnknownResource(err) {
+		if err := ops.DeleteMessage(core.ID(m.ChannelID), core.ID(m.MessageID)); err != nil && !core.IsUnknownResource(err) {
 			p.log.Info("rolemenus: delete moved card", "menu", id, "err", err)
 		}
-	}
-	if err := p.store.SetPosted(ctx, ix.GuildID, id, channelID, msgID); err != nil {
-		return "✗ Posted, but could not remember where: " + err.Error()
 	}
 	p.reloadLogged(ctx, ix.GuildID)
 	p.auditConfig(ctx, ix, "rolemenus.posted", "menu="+quote(m.Name)+" channel="+core.MentionChannel(channelID))

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/6586x57890143/merlin/internal/core"
 	"github.com/6586x57890143/merlin/internal/voice"
@@ -185,6 +186,18 @@ func (p *Plugin) apply(ctx context.Context, r pick) outcome {
 		}
 	}
 
+	// The one-of record is written before any role moves: a pick whose
+	// record cannot be kept would let the next switch skip the cooldown,
+	// so it is refused like an unreadable one.
+	var rec Pick
+	if m.Mode == ModeOne {
+		rec = pickRecord(r, adds, last, hasLast, p.now())
+		if err := p.store.SetPick(ctx, r.guildID, rec); err != nil {
+			p.log.Error("rolemenus: record pick", "menu", m.ID, "user", r.userID, "err", err)
+			return outcome{key: voice.KeyRoleMenuRefused}
+		}
+	}
+
 	out := outcome{key: voice.KeyRoleMenuChanged, joined: adds, left: drops}
 	ops := p.ops(r.guildID)
 	g, u := core.ID(r.guildID), core.ID(r.userID)
@@ -206,32 +219,52 @@ func (p *Plugin) apply(ctx context.Context, r pick) outcome {
 			out.removed = append(out.removed, id)
 		}
 	}
-	if m.Mode == ModeOne && out.err == nil {
-		p.recordPick(ctx, r, adds, drops, last, hasLast)
+	if m.Mode == ModeOne {
+		switch {
+		case out.err == nil:
+			p.auditPick(ctx, r, adds, drops)
+		case len(out.added) == 0:
+			// Nothing landed: the record goes back to what it was.
+			p.restorePick(ctx, r, last, hasLast)
+		}
 	}
 	return out
 }
 
-// recordPick keeps the one-of record (spec.MD section 7) and audits the
-// move. Leaving keeps the row's time, so leaving and picking another is
-// still a switch inside the cooldown.
-func (p *Plugin) recordPick(ctx context.Context, r pick, adds, drops []Option, last Pick, hasLast bool) {
-	rec := Pick{MenuID: r.menu.ID, UserID: r.userID, PickedAt: p.now()}
-	action := "rolemenus.joined"
+// pickRecord is the one-of row (spec.MD section 7) after a pick of adds,
+// none meaning leaving. Leaving keeps the row's time, so leaving and
+// picking another is still a switch inside the cooldown.
+func pickRecord(r pick, adds []Option, last Pick, hasLast bool, now time.Time) Pick {
+	rec := Pick{MenuID: r.menu.ID, UserID: r.userID, PickedAt: now}
 	switch {
 	case len(adds) == 1:
 		rec.OptionKey = adds[0].Key
+	case hasLast:
+		rec.PickedAt, rec.Adopted = last.PickedAt, last.Adopted
+	}
+	return rec
+}
+
+func (p *Plugin) restorePick(ctx context.Context, r pick, last Pick, hasLast bool) {
+	var err error
+	if hasLast {
+		err = p.store.SetPick(ctx, r.guildID, last)
+	} else {
+		err = p.store.DeletePick(ctx, r.menu.ID, r.userID)
+	}
+	if err != nil {
+		p.log.Error("rolemenus: restore pick", "menu", r.menu.ID, "user", r.userID, "err", err)
+	}
+}
+
+// auditPick records a one-of move.
+func (p *Plugin) auditPick(ctx context.Context, r pick, adds, drops []Option) {
+	action := "rolemenus.left"
+	if len(adds) == 1 {
+		action = "rolemenus.joined"
 		if len(drops) > 0 {
 			action = "rolemenus.switched"
 		}
-	case hasLast:
-		rec.PickedAt, rec.Adopted = last.PickedAt, last.Adopted
-		action = "rolemenus.left"
-	default:
-		action = "rolemenus.left"
-	}
-	if err := p.store.SetPick(ctx, r.guildID, rec); err != nil {
-		p.log.Error("rolemenus: record pick", "menu", r.menu.ID, "user", r.userID, "err", err)
 	}
 	fields := []string{"user=" + core.MentionUser(r.userID), "menu=" + quote(r.menu.Name)}
 	if len(adds) == 1 {
