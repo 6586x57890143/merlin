@@ -3,6 +3,7 @@ package discordguard
 import (
 	"encoding/json"
 	"errors"
+	"net/url"
 	"slices"
 	"time"
 
@@ -435,5 +436,52 @@ func (o *GuildOps) TimeoutMember(guildID, userID snowflake.ID, until *time.Time)
 	return gatedErr(o, opMemberTimeout, userID, func() error {
 		_, err := o.guard.rest.UpdateMember(guildID, userID, discord.MemberUpdate{CommunicationDisabledUntil: omit.New(until)})
 		return err
+	})
+}
+
+// AddPickedRole and RemovePickedRole are a member giving themselves a role
+// from a role menu, or taking it back. The same calls as AddMemberRole and
+// RemoveMemberRole on their own budget (opMemberRolePick), so self-serve
+// traffic can never use up what jail and grants need.
+func (o *GuildOps) AddPickedRole(guildID, userID, roleID snowflake.ID) error {
+	if err := known(guildID, userID, roleID); err != nil {
+		return err
+	}
+	return gatedErrDetail(o, opMemberRolePick, userID, "add role="+roleID.String(), func() error {
+		return o.guard.rest.AddMemberRole(guildID, userID, roleID)
+	})
+}
+
+func (o *GuildOps) RemovePickedRole(guildID, userID, roleID snowflake.ID) error {
+	if err := known(guildID, userID, roleID); err != nil {
+		return err
+	}
+	return gatedErrDetail(o, opMemberRolePick, userID, "remove role="+roleID.String(), func() error {
+		return o.guard.rest.RemoveMemberRole(guildID, userID, roleID)
+	})
+}
+
+// AddReaction is merlin reacting to her own message: a reaction menu's
+// emoji, seeded so members only have to click. disgo puts the emoji into
+// the path as given, so it is escaped here: a keycap like #️⃣ would
+// otherwise end the path at its "#".
+func (o *GuildOps) AddReaction(channelID, messageID snowflake.ID, emoji string) error {
+	if err := known(channelID, messageID); err != nil {
+		return err
+	}
+	return gatedErrDetail(o, opReactionAdd, messageID, emoji, func() error {
+		return o.guard.rest.AddReaction(channelID, messageID, url.PathEscape(emoji))
+	})
+}
+
+// RemoveUserReaction takes back a member's reaction on a reaction menu,
+// when the pick it asked for was refused or swapped for another. Needs
+// Manage Messages.
+func (o *GuildOps) RemoveUserReaction(channelID, messageID snowflake.ID, emoji string, userID snowflake.ID) error {
+	if err := known(channelID, messageID, userID); err != nil {
+		return err
+	}
+	return gatedErrDetail(o, opReactionRemove, userID, emoji, func() error {
+		return o.guard.rest.RemoveUserReaction(channelID, messageID, url.PathEscape(emoji), userID)
 	})
 }

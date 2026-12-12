@@ -37,6 +37,7 @@ import (
 	"github.com/6586x57890143/merlin/internal/plugins/ping"
 	"github.com/6586x57890143/merlin/internal/plugins/rapsheet"
 	"github.com/6586x57890143/merlin/internal/plugins/recaps"
+	"github.com/6586x57890143/merlin/internal/plugins/rolemenus"
 	"github.com/6586x57890143/merlin/internal/plugins/roles"
 	"github.com/6586x57890143/merlin/internal/plugins/rotation"
 	"github.com/6586x57890143/merlin/internal/plugins/statistics"
@@ -355,6 +356,12 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	registry.Register(supportPlugin)
 	registry.Register(rotationPlugin)
 	registry.Register(rolesPlugin)
+	// Role menus: members picking their own roles. Asks roles whether a
+	// member's roles are on hold before handing any out; structural, so
+	// neither package imports the other.
+	rolemenusPlugin := rolemenus.New(rolemenus.NewPostgresStore(db.Pool),
+		func(guildID string) rolemenus.Ops { return guard.For(guildID) }, settingsStore, rolesPlugin, speaker)
+	registry.Register(rolemenusPlugin)
 	adminconfigPlugin := adminconfig.New(settingsStore, configPath, db, sched)
 	settingsStore.Recovery(adminconfigPlugin.Name())
 	registry.Register(aimodPlugin)
@@ -406,7 +413,7 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	// link and cygnet both read. Recomputed a little after anything that
 	// could change it, since guilds arrive in a burst at boot; cygnet's
 	// manifest waits for the first.
-	permissioned := []core.Permissioned{rotationPlugin, rolesPlugin, aimodPlugin, dragomanPlugin, recapsPlugin, contestPlugin, rapsheetPlugin, statisticsPlugin, adminconfigPlugin}
+	permissioned := []core.Permissioned{rotationPlugin, rolesPlugin, rolemenusPlugin, aimodPlugin, dragomanPlugin, recapsPlugin, contestPlugin, rapsheetPlugin, statisticsPlugin, adminconfigPlugin}
 	install := newInstaller(installSettle, func() {
 		var guilds []string
 		for g := range gw.Caches.Guilds() {
@@ -487,6 +494,7 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 			commandsRegistered = false
 		}
 		rolesPlugin.SyncGuild(gid)
+		rolemenusPlugin.SyncGuild(guildCtx, gid)
 		// Reads aimod's own store rather than internal/settings, so unlike
 		// rotation below it does not wait on settingsLoaded: a guild whose
 		// settings refresh failed still gets its weekly calibration review.
@@ -630,6 +638,21 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 			"Enable Message Content Intent in the Developer Portal to use it.")
 	}
 
+	// Reaction role menus. One map read decides whether the message is a
+	// menu's card, so every other reaction in the server costs nothing.
+	typed = append(typed,
+		bot.NewListenerFunc(func(e *events.GuildMessageReactionAdd) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			rolemenusPlugin.HandleReactionAdd(ctx, e.GuildID, e.ChannelID, e.MessageID, e.UserID, e.Emoji, &e.Member)
+		}),
+		bot.NewListenerFunc(func(e *events.GuildMessageReactionRemove) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			rolemenusPlugin.HandleReactionRemove(ctx, e.GuildID, e.ChannelID, e.MessageID, e.UserID, e.Emoji)
+		}),
+	)
+
 	// A channel disappearing under a rotation config is otherwise only
 	// noticed as a job that quietly fails for five runs before alerting.
 	typed = append(typed, bot.NewListenerFunc(func(e *events.GuildChannelDelete) {
@@ -684,6 +707,7 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 		guildCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		rolesPlugin.HandleRoleDeleted(guildCtx, rd.GuildID, rd.RoleID)
+		rolemenusPlugin.HandleRoleDeleted(guildCtx, rd.GuildID, rd.RoleID)
 
 		removed, err := settingsStore.PruneDeletedRole(guildCtx, rd.GuildID, rd.RoleID)
 		if err != nil {
@@ -727,6 +751,7 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 		dropped := sched.UnregisterGuild(gd.ID)
 		rotationPlugin.ForgetGuild(gd.ID)
 		rolesPlugin.ForgetGuild(gd.ID)
+		rolemenusPlugin.ForgetGuild(gd.ID)
 		aimodPlugin.ForgetGuild(gd.ID)
 		dragomanPlugin.ForgetGuild(gd.ID)
 		contestPlugin.ForgetGuild(gd.ID)

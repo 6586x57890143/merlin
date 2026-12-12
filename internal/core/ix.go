@@ -352,6 +352,15 @@ func (ix *Ix) RespondPanel(p Panel) error {
 	})
 }
 
+// RespondComponents answers privately with Components V2 laid out as
+// given, for an answer that is not a panel: a role menu's reply carrying
+// the next menu in a chain.
+func (ix *Ix) RespondComponents(c []discord.LayoutComponent) error {
+	return ix.respond(discord.InteractionResponseTypeCreateMessage, discord.MessageCreate{
+		Components: c, Flags: discord.MessageFlagEphemeral | discord.MessageFlagIsComponentsV2, AllowedMentions: noPings(),
+	})
+}
+
 // RespondPanelPublic posts p in the channel for everyone, for the one
 // surface meant to be read by the whole server (/help post).
 func (ix *Ix) RespondPanelPublic(p Panel) error {

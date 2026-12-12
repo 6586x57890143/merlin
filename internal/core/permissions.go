@@ -448,6 +448,45 @@ func (p *Permissions) BareRole(guildID, targetRoleID string) error {
 	return nil
 }
 
+// elevatedPermissions are the bits that make a role a lever over other
+// members or the server itself. A role carrying any of them is never one a
+// member may hand themselves (PickableRole), however an admin set the menu
+// up: a self-serve role is for belonging, and one edit to a role's
+// permissions in Discord must not turn a colour role into a ban button.
+const elevatedPermissions = discord.PermissionAdministrator | discord.PermissionManageGuild |
+	discord.PermissionManageRoles | discord.PermissionManageChannels | discord.PermissionManageMessages |
+	discord.PermissionManageWebhooks | discord.PermissionManageGuildExpressions | discord.PermissionManageEvents |
+	discord.PermissionManageThreads | discord.PermissionManageNicknames | discord.PermissionBanMembers |
+	discord.PermissionKickMembers | discord.PermissionModerateMembers | discord.PermissionMentionEveryone |
+	discord.PermissionViewAuditLog | discord.PermissionViewGuildInsights | discord.PermissionMoveMembers |
+	discord.PermissionMuteMembers | discord.PermissionDeafenMembers
+
+// PickableRole reports whether a member may give themselves targetRoleID
+// from a role menu: merlin can manage it (CanManageRole), it is not
+// @everyone, and it carries none of elevatedPermissions. Checked when the
+// role is put on a menu and again at every pick, from the gateway cache,
+// because the role can change in between.
+func (p *Permissions) PickableRole(guildID, targetRoleID string) error {
+	if err := p.CanManageRole(guildID, targetRoleID); err != nil {
+		return err
+	}
+	gid, _, err := p.guild(guildID)
+	if err != nil {
+		return err
+	}
+	rid, _ := snowflake.Parse(targetRoleID) // CanManageRole parsed it
+	r, ok := p.state.Role(gid, rid)
+	switch {
+	case !ok:
+		return ErrForbidden{Reason: "target role not found in guild"}
+	case rid == gid:
+		return ErrForbidden{Reason: "@everyone can't be picked"}
+	case r.Permissions&elevatedPermissions != 0:
+		return ErrForbidden{Reason: "the role carries moderation or management permissions"}
+	}
+	return nil
+}
+
 func hasAnyRole(memberRoles, allowed []string) bool {
 	set := make(map[string]struct{}, len(allowed))
 	for _, id := range allowed {

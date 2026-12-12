@@ -1,0 +1,123 @@
+# Role menus (internal/plugins/rolemenus). Every line is said privately to
+# whoever just picked from a menu, so there is no audience to play to. The
+# member is choosing who they are in the server, a faction or a ping role
+# or a colour, which is a small happy thing: be warm about it, never smug.
+#
+# rolemenus.changed and rolemenus.unchanged are followed by the list of
+# roles that moved, which merlin writes herself, so no line names a role.
+# rolemenus.restricted is said to somebody jailed or on vacation: plain,
+# kind, nothing about why. {when} is a live Discord timestamp ("in 3
+# hours"), {roles} one or more role mentions joined with "or", {max} a
+# number.
+
+rolemenus.changed:
+  # calm
+  - "done. here's what changed"
+  - "all set. this is what moved"
+  - "there you go"
+  # neutral
+  - "updated"
+  - "your roles are updated"
+  # witty
+  - "fresh look. here's the damage"
+  - "rearranged, as requested"
+  # blunt
+  - "done"
+
+rolemenus.unchanged:
+  # calm
+  - "nothing to change: you already have that"
+  - "you're already set, so i left it as it was"
+  - "that's already yours"
+  # neutral
+  - "no change needed"
+  - "already done"
+  # witty
+  - "you can't have it twice, i checked"
+  - "already wearing it"
+  # blunt
+  - "no change"
+
+rolemenus.cooldown:
+  # calm
+  - "you switched not long ago. you can switch again {when}"
+  - "give it a little while. you can switch {when}"
+  - "you can pick a different one {when}"
+  # neutral
+  - "switching opens up again {when}"
+  - "not yet. try again {when}"
+  # witty
+  - "loyalty has a minimum term here. free {when}"
+  - "the ink's still wet on your last pick. switch {when}"
+  # blunt
+  - "you can switch {when}"
+
+rolemenus.needs:
+  # calm
+  - "that one needs {roles} first"
+  - "you'll need {roles} before this one"
+  - "pick up {roles} first, then come back for this"
+  # neutral
+  - "this needs {roles}"
+  - "requires {roles}"
+  # witty
+  - "one step at a time: {roles} comes first"
+  - "this one's behind {roles}"
+  # blunt
+  - "needs {roles}"
+
+rolemenus.full:
+  # calm
+  - "you can hold {max} from this menu. take one off first"
+  - "that's your {max} from this menu. drop one to pick another"
+  - "this menu allows {max} at a time"
+  # neutral
+  - "limit of {max} reached for this menu"
+  - "{max} is the most from here"
+  # witty
+  - "hands full: {max} is the limit here"
+  - "{max} is plenty. swap one out"
+  # blunt
+  - "limit is {max}"
+
+rolemenus.restricted:
+  # calm
+  - "your roles are on hold right now, so i can't change them. they come back as they were"
+  - "i can't change your roles while they're on hold. everything comes back when it ends"
+  - "your roles are paused for now, so menus won't change them"
+  # neutral
+  - "your roles are on hold, so this menu can't change them yet"
+  - "role changes are paused for you for now"
+  # warm
+  - "not right now: your roles are on hold. they'll be back as you left them"
+  - "this has to wait until your roles are back. nothing you had is lost"
+  # plain
+  - "your roles can't change while they're on hold"
+
+rolemenus.refused:
+  # calm
+  - "i can't hand that one out. an admin needs to look at this menu"
+  - "something about that role stops me giving it. an admin can fix the menu"
+  - "i'm not able to give that role right now. the admins can sort it"
+  # neutral
+  - "that role can't be handed out from here at the moment"
+  - "this option is broken for now. an admin can fix it"
+  # witty
+  - "that role is out of my reach. the admins hold the ladder"
+  - "i tried. that one's above my pay grade"
+  # blunt
+  - "i can't give that role"
+
+rolemenus.slow:
+  # calm
+  - "that's a lot of changes at once. give it a minute"
+  - "let's slow down a little. try again in a minute"
+  - "you've changed a lot just now. take a breather"
+  # neutral
+  - "too many changes in a row. wait a minute"
+  - "slow down a moment, then try again"
+  # witty
+  - "the wardrobe needs a minute to catch up"
+  - "easy, that button isn't going anywhere"
+  # blunt
+  - "too fast. wait a minute"

@@ -72,6 +72,15 @@ var opCaps = map[string]int{
 	opMemberBan:   30,
 	opMemberUnban: 30,
 	opMemberKick:  60,
+	// Role menus: members giving themselves roles. Kept off
+	// member.role.add's budget so a crowd picking roles after an
+	// announcement can never use up what jail needs; each member is also
+	// throttled in the plugin, so this only stops a runaway.
+	opMemberRolePick: 3000,
+	// Seeding a reaction menu's emoji, and taking back a reaction whose pick
+	// was refused or swapped out.
+	opReactionAdd:    300,
+	opReactionRemove: 3000,
 }
 
 const (
@@ -94,6 +103,9 @@ const (
 	opMessageEdit        = "message.edit"
 	opMemberBan          = "member.ban"
 	opMemberUnban        = "member.unban"
+	opMemberRolePick     = "member.role.pick"
+	opReactionAdd        = "message.react"
+	opReactionRemove     = "message.unreact"
 	opMemberKick         = "member.kick"
 )
 

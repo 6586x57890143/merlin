@@ -312,6 +312,20 @@ CI (`.github/workflows/ci.yml`): vet, lint, race tests, govulncheck, gitleaks, D
 - `/support` is public, 10 minute per-channel cooldown (`claim`).
 - Welcome cards from `core.EventSupportersJoined`, through `discordguard`, at most `maxThanked` names.
 
+### Role menus (`internal/plugins/rolemenus`)
+
+- Cards members pick their own roles from: `buttons|dropdown|reactions`, mode `toggle|one|add_only`. Built on `/rolemenus settings`; never imports roles (`Sentences` seam, `roles.Restricted`).
+- A menu's definition is one JSONB `spec`, saved whole under a **version check** (`ErrConflict`); the banner lives apart, never on the click path.
+- **Every pick goes through `apply`**, refusing whole or acting whole: throttle, `Restricted` (error = refused), requirements, cooldown, then `PickableRole` **at pick time** on every role added or taken. New roles first, then removals.
+- `PickableRole`: manageable, not @everyone, no `elevatedPermissions`. Also checked when an option is saved.
+- CustomIDs carry menu ID and option **key**, never the message; keys are never reused (`LastKey`). A CustomID naming another guild's menu finds nothing.
+- `one` menus keep `rolemenu_picks`: leaving keeps the row's time, so leaving never resets the cooldown; adopted rows switch freely.
+- Picks use their own guard budget (`AddPickedRole`, `member.role.pick`), never jail's.
+- Every edit is validated against Discord's limits (`validate`, `fits`) before saving; a card Discord refuses on redraw **undoes the edit**. A card deleted in Discord is forgotten, not an error.
+- Banners are re-encoded with the stdlib (`cleanBanner`), stripping metadata; GIFs keep their frames.
+- Reactions: `GUILD_MESSAGE_REACTIONS` (not privileged); one map read on `byMessage` before anything. A refused reaction is taken back; a `one` swap takes back the old one.
+- Member picks are not audited one by one; `one` joins, switches and leaves are, and every config change is.
+
 ### Security model (spec.MD §4)
 
 - **A stale guild is its own state** (`settings.Store.Stale`): writes paused, plugins off except `Store.Recovery`, `ActionPolicy` returns `Unknown` (refused for all but bootstrap). Nothing stale is kept to answer with.

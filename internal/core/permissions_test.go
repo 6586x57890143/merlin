@@ -463,3 +463,24 @@ func TestAuthorizeUnknownSettingsAdmitOnlyBootstrap(t *testing.T) {
 		t.Errorf("the bootstrap identity was locked out of recovery: %v", err)
 	}
 }
+
+// A role menu hands out belonging, never power: a role that can moderate or
+// manage anything is refused however low it sits, and so is @everyone.
+func TestPickableRoleRefusesLevers(t *testing.T) {
+	perms := NewPermissions(gatewayState(1, []discord.Role{
+		{ID: 100, Position: 0},
+		{ID: 201, Position: 1, Permissions: discord.PermissionSendMessages | discord.PermissionViewChannel},
+		{ID: 202, Position: 1, Permissions: discord.PermissionBanMembers},
+		{ID: 203, Position: 1, Permissions: discord.PermissionManageMessages},
+		{ID: 205, Position: 5},
+		{ID: 210, Position: 10},
+	}, 205), newFakeAuthData(), "")
+	if err := perms.PickableRole("100", "201"); err != nil {
+		t.Fatalf("an ordinary role with chat permissions is pickable: %v", err)
+	}
+	for _, id := range []string{"100", "202", "203", "210", "999"} {
+		if err := perms.PickableRole("100", id); err == nil {
+			t.Errorf("role %s should not be pickable", id)
+		}
+	}
+}
