@@ -98,6 +98,10 @@ type Spec struct {
 	// Next is the menu offered after a pick here, 0 for none: a chain.
 	Next    int64    `json:"next,omitempty"`
 	Options []Option `json:"options"`
+	// Strict takes a menu's roles back from members who lose the role
+	// they required (enforced on member updates, posted menus only). Off
+	// by default: a requirement otherwise gates adding only.
+	Strict bool `json:"strict,omitempty"`
 	// LastKey numbers options, so a deleted option's key is never reused
 	// by a new one that a stale pick row would then point at.
 	LastKey int `json:"last_key,omitempty"`

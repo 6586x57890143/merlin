@@ -403,7 +403,7 @@ Given the free-speech context and the explicit worry about weaponized reporting:
 
 | 4 | Command Framework \& Self-Serve Config | `core.CommandRouter` (single registrar/dispatcher, per-guild registration), tiered+whitelist `PermSpec` authorization, `internal/settings` DB-backed guild config, `/config` (admins/mod-roles/permissions/setup/import), `/rotation configure`, autocomplete + `list` discoverability everywhere (see §4a) |
 
-| 5 | Factions | Join-time faction picker, DB-backed membership |
+| 5 | Factions (delivered as role menus) | `internal/plugins/rolemenus` - self-serve role menus (buttons, dropdowns of up to 100, emoji reactions; toggle, add-only and pick-one modes; bundles, requirements and chained menus; banner art). A faction pool is a pick-one dropdown with a switch cooldown, its membership kept in `rolemenu_picks`. Newcomers are pointed at a menu by DM, or a batched channel nudge when DMs are shut; existing holders are adopted lazily and in bulk; roles that hung on a lost requirement go with it; mods `move` and `clear`, admins give recorded roles back |
 
 | 6 | Audit/Admin | Whatever isn't already covered by `/config` (§4a) — e.g. a richer `/config status`/health-check dashboard command, historical audit-log search/export |
 

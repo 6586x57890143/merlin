@@ -121,3 +121,18 @@ rolemenus.slow:
   - "easy, that button isn't going anywhere"
   # blunt
   - "too fast. wait a minute"
+
+rolemenus.welcome:
+  # calm. Said to somebody who just joined, by DM or in a channel beside
+  # their mention; {menu} is the menu's title.
+  - "welcome in. pick yours from {menu} whenever you're ready"
+  - "hello, and welcome. {menu} is where you choose where you belong"
+  # neutral
+  - "glad you made it. have a look at {menu} and pick what fits"
+  - "welcome. when you're settled, {menu} is waiting for you"
+  # witty
+  - "come on in. {menu} has a place for you, take your pick"
+  - "hi there. start with {menu}: pick one and you're part of it"
+  # blunt
+  - "welcome aboard. choose from {menu} so we know where you fit"
+  - "you're here, good. {menu} is the first stop, pick yours"

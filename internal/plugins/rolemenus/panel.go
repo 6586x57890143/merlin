@@ -44,15 +44,17 @@ func (p *Plugin) registerCommands() {
 	p.commands.RegisterCommand(p.Name(), discord.SlashCommandCreate{
 		Name:        "rolemenus",
 		Description: "Cards members pick their own roles from",
-		Options: []discord.ApplicationCommandOption{
+		Options: append([]discord.ApplicationCommandOption{
 			discord.ApplicationCommandOptionSubCommand{Name: "settings", Description: "Build, post and edit role menus on one panel"},
-		},
+		}, modOptions()...),
 	})
 	p.commands.HandleIx("rolemenus", "settings", viewSpec, p.handleSettings)
 	p.commands.HandleComponentIx(p.Name(), pickPrefix, pickSpec, p.handlePick)
 	p.commands.HandleComponentIx(p.Name(), viewPrefix, viewSpec, p.handleView)
 	p.commands.HandleComponentIx(p.Name(), setPrefix, setSpec, p.handleSet)
 	p.commands.HandleModalIx(p.Name(), formPrefix, setSpec, p.handleForm)
+	p.commands.HandleComponentIx(p.Name(), openPrefix, pickSpec, p.handleOpen)
+	p.registerMod()
 }
 
 func (p *Plugin) handleSettings(ctx context.Context, ix *core.Ix) {
@@ -135,6 +137,7 @@ func (p *Plugin) panel(ctx context.Context, ix *core.Ix, v view, note string) co
 	switch {
 	case v.menu == 0 || i < 0:
 		pn.Parts = p.homeParts(menus, canSet)
+		pn.Parts = append(pn.Parts, p.welcomeParts(ctx, ix.GuildID, menus, canSet)...)
 	case v.confirm:
 		m := menus[i]
 		pn.Color = core.ColorWarning
@@ -175,6 +178,47 @@ func (p *Plugin) homeParts(menus []Menu, canSet bool) []discord.ContainerSubComp
 	}
 	parts = append(parts, ui.Row(ui.Button("New menu", setPrefix+"new:0", discord.ButtonStylePrimary, !canSet || len(menus) >= maxMenus)))
 	return parts
+}
+
+// welcomeParts is the newcomer picker's controls: which menu a new member
+// is pointed at, and where when their DMs are shut.
+func (p *Plugin) welcomeParts(ctx context.Context, guildID string, menus []Menu, canSet bool) []discord.ContainerSubComponent {
+	if len(menus) == 0 {
+		return nil
+	}
+	w, on, err := p.store.Welcome(ctx, guildID)
+	if err != nil {
+		return []discord.ContainerSubComponent{ui.Text("-# Could not read the newcomer setting: " + err.Error())}
+	}
+	text := "**Newcomers** aren't pointed at a menu."
+	var opts []discord.StringSelectMenuOption
+	for _, m := range menus {
+		opts = append(opts, discord.StringSelectMenuOption{Label: m.Name, Value: strconv.FormatInt(m.ID, 10), Default: on && m.ID == w.MenuID})
+		if on && m.ID == w.MenuID {
+			where := "the menu's own channel"
+			if w.ChannelID != "" {
+				where = core.MentionChannel(w.ChannelID)
+			}
+			text = "**Newcomers** get a DM pointing at **" + m.Name + "**, or a nudge in " + where + " when their DMs are shut. Needs the Server Members intent."
+		}
+	}
+	return []discord.ContainerSubComponent{
+		ui.Text(text),
+		ui.Row(ui.StringSelect(setPrefix+"welcome:0", "Point newcomers at...", opts, false, !canSet)),
+		ui.Row(ui.ChannelSelect(setPrefix+"welcomech:0", "Nudge in this channel when DMs are shut", w.ChannelID, !canSet || !on, discord.ChannelTypeGuildText)),
+		ui.Row(ui.Button("Stop pointing newcomers", setPrefix+"unwelcome:0", discord.ButtonStyleSecondary, !canSet || !on)),
+	}
+}
+
+func strictLabel(m Menu) string {
+	if m.Strict {
+		return "Lost requirement: take back"
+	}
+	return "Lost requirement: keep"
+}
+
+func hasRequirements(s Spec) bool {
+	return len(s.Requires) > 0 || slices.ContainsFunc(s.Options, func(o Option) bool { return o.Requires != "" })
 }
 
 func describeMode(s Spec) string {
@@ -285,10 +329,17 @@ func (p *Plugin) menuParts(menus []Menu, i int, v view, canSet bool) []discord.C
 		ui.Row(
 			ui.Button("Add option", setPrefix+"addopt:"+id, discord.ButtonStylePrimary, !canSet || len(m.Options) >= m.optionLimit()),
 			ui.Button("Redraw card", setPrefix+"refresh:"+id, discord.ButtonStyleSecondary, !canSet || !m.Posted()),
+			ui.Button(strictLabel(m), setPrefix+"strict:"+id, discord.ButtonStyleSecondary, !canSet || !hasRequirements(m.Spec)),
 			ui.Button("Delete", viewPrefix+"confirm:"+id, discord.ButtonStyleDanger, !canSet),
 			ui.Button("All menus", viewPrefix+"home", discord.ButtonStyleSecondary, false),
 		),
 	)
+	if m.Mode == ModeOne {
+		parts = append(parts, ui.Row(
+			ui.Button("Adopt current holders", setPrefix+"adopt:"+id, discord.ButtonStyleSecondary, !canSet || len(m.Options) == 0),
+			ui.Button("Give recorded roles back", setPrefix+"restore:"+id, discord.ButtonStyleSecondary, !canSet || len(m.Options) == 0),
+		))
+	}
 	return parts
 }
 
@@ -386,6 +437,24 @@ func (p *Plugin) handleSet(ctx context.Context, ix *core.Ix, customID string) {
 	v := view{menu: id}
 	var note string
 	switch verb {
+	case "welcome":
+		menu, _ := strconv.ParseInt(ix.FirstValue(), 10, 64)
+		w, _, _ := p.store.Welcome(ctx, ix.GuildID)
+		note, v = p.setWelcome(ctx, ix, menu, w.ChannelID), view{}
+	case "unwelcome":
+		note, v = p.setWelcome(ctx, ix, 0, ""), view{}
+	case "strict":
+		note = p.edit(ctx, ix, id, "take back on lost requirement", func(m *Menu) error {
+			m.Strict = !m.Strict
+			return nil
+		})
+	case "welcomech":
+		w, _, _ := p.store.Welcome(ctx, ix.GuildID)
+		note, v = p.setWelcome(ctx, ix, w.MenuID, ix.FirstValue()), view{}
+	case "adopt":
+		note = p.adopt(ctx, ix, id)
+	case "restore":
+		note = p.restore(ctx, ix, id)
 	case "style":
 		note = p.edit(ctx, ix, id, "style", func(m *Menu) error { m.Style = Style(ix.FirstValue()); return nil })
 	case "mode":

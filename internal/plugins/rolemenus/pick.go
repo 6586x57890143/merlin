@@ -30,6 +30,12 @@ type pick struct {
 	menu  Menu
 	keys  []string
 	how   how
+	// actor is a moderator moving somebody (/rolemenus move), "" for the
+	// member picking for themselves. A moderator's move skips the throttle
+	// and the cooldown, and keeps the member's cooldown clock as it was;
+	// requirements still hold (a strict menu would take the role straight
+	// back), and so does everything else.
+	actor string
 }
 
 // outcome is what a pick did. key is the voiced line to answer with;
@@ -53,7 +59,7 @@ func (o outcome) refused() bool {
 // alike. It refuses whole or acts whole: a pick is never half allowed.
 func (p *Plugin) apply(ctx context.Context, r pick) outcome {
 	defer p.lockMember(r.guildID, r.userID)()
-	if !p.allow(r.guildID, r.userID) {
+	if r.actor == "" && !p.allow(r.guildID, r.userID) {
 		return outcome{key: voice.KeyRoleMenuSlow}
 	}
 	if p.sentences != nil {
@@ -116,6 +122,9 @@ func (p *Plugin) apply(ctx context.Context, r pick) outcome {
 			p.log.Error("rolemenus: read pick", "menu", m.ID, "user", r.userID, "err", err)
 			return outcome{key: voice.KeyRoleMenuRefused}
 		}
+		if !hasLast {
+			last, hasLast = p.adoptOnSight(ctx, r)
+		}
 		if len(adds) == 1 {
 			// Swapping in means every other option goes, held whole or in
 			// part: one is one.
@@ -130,7 +139,7 @@ func (p *Plugin) apply(ctx context.Context, r pick) outcome {
 			// another, waits out the same window: leaving never resets it.
 			// Finishing a swap already half made (the option is held) is
 			// not a new switch either.
-			if cd := m.Cooldown(); cd > 0 && hasLast && !last.Adopted && last.OptionKey != adds[0].Key && !has(adds[0]) {
+			if cd := m.Cooldown(); r.actor == "" && cd > 0 && hasLast && !last.Adopted && last.OptionKey != adds[0].Key && !has(adds[0]) {
 				if until := last.PickedAt.Add(cd); p.now().Before(until) {
 					return outcome{key: voice.KeyRoleMenuCooldown, vars: map[string]string{"when": fmt.Sprintf("<t:%d:R>", until.Unix())}}
 				}
@@ -239,6 +248,11 @@ func pickRecord(r pick, adds []Option, last Pick, hasLast bool, now time.Time) P
 	switch {
 	case len(adds) == 1:
 		rec.OptionKey = adds[0].Key
+		if r.actor != "" {
+			// A moderator's fix does not put the member under a fresh
+			// cooldown: their clock stays, or they switch freely once.
+			rec.PickedAt, rec.Adopted = last.PickedAt, last.Adopted || !hasLast
+		}
 	case hasLast:
 		rec.PickedAt, rec.Adopted = last.PickedAt, last.Adopted
 	}
@@ -273,10 +287,14 @@ func (p *Plugin) auditPick(ctx context.Context, r pick, adds, drops []Option) {
 	if len(drops) > 0 {
 		fields = append(fields, "from="+quote(labels(drops)))
 	}
-	// Recorded as merlin's, naming the member: runs of one actor batch into
-	// one card, so a crowd joining after an announcement is a handful of
-	// cards rather than one each.
-	if err := p.audit.Record(ctx, r.guildID, core.ActorSystem, action, "", strings.Join(fields, " ")); err != nil {
+	// Recorded as merlin's (or the moderator's who moved them), naming the
+	// member: runs of one actor batch into one card, so a crowd joining
+	// after an announcement is a handful of cards rather than one each.
+	actor := core.ActorSystem
+	if r.actor != "" {
+		actor = r.actor
+	}
+	if err := p.audit.Record(ctx, r.guildID, actor, action, "", strings.Join(fields, " ")); err != nil {
 		p.log.Error("rolemenus: audit pick", "guild", r.guildID, "err", err)
 	}
 }

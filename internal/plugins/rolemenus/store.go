@@ -59,6 +59,10 @@ type Store interface {
 	SetPick(ctx context.Context, guildID string, p Pick) error
 	// Picks is every record on a menu.
 	Picks(ctx context.Context, menuID int64) ([]Pick, error)
+	// AdoptPicks records each user in picks (user -> option key) as having
+	// picked it at at, adopted, where they have no record yet, and returns
+	// how many were new.
+	AdoptPicks(ctx context.Context, guildID string, menuID int64, picks map[string]string, at time.Time) (int, error)
 	// DeletePick forgets userID on a menu.
 	DeletePick(ctx context.Context, menuID int64, userID string) error
 
@@ -207,6 +211,23 @@ func (s *pgStore) Picks(ctx context.Context, menuID int64) ([]Pick, error) {
 		return nil, fmt.Errorf("rolemenus store: picks: %w", err)
 	}
 	return out, nil
+}
+
+func (s *pgStore) AdoptPicks(ctx context.Context, guildID string, menuID int64, picks map[string]string, at time.Time) (int, error) {
+	if len(picks) == 0 {
+		return 0, nil
+	}
+	users, keys := make([]string, 0, len(picks)), make([]string, 0, len(picks))
+	for u, k := range picks {
+		users, keys = append(users, u), append(keys, k)
+	}
+	tag, err := s.pool.Exec(ctx, `INSERT INTO rolemenu_picks (menu_id, guild_id, user_id, option_key, picked_at, adopted)
+		SELECT $1, $2, u, k, $5, true FROM unnest($3::text[], $4::text[]) AS t(u, k)
+		ON CONFLICT (menu_id, user_id) DO NOTHING`, menuID, guildID, users, keys, at)
+	if err != nil {
+		return 0, fmt.Errorf("rolemenus store: adopt: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 func (s *pgStore) DeletePick(ctx context.Context, menuID int64, userID string) error {

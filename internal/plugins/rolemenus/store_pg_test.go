@@ -74,6 +74,19 @@ func TestPostgresStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if n, err := s.AdoptPicks(ctx, g, m.ID, map[string]string{"u3": "o1", "u4": "o1"}, at); err != nil || n != 2 {
+		t.Fatalf("adopt: %d %v", n, err)
+	}
+	if n, err := s.AdoptPicks(ctx, g, m.ID, map[string]string{"u3": "o1", "u5": "o1"}, at); err != nil || n != 1 {
+		t.Fatalf("adopt again keeps existing rows: %d %v", n, err)
+	}
+	if p, _, _ := s.Pick(ctx, m.ID, "u5"); !p.Adopted || p.OptionKey != "o1" {
+		t.Fatalf("%+v", p)
+	}
+	if n, err := s.AdoptPicks(ctx, g, m.ID, nil, at); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+
 	if err := s.SetWelcome(ctx, g, Welcome{MenuID: m.ID, ChannelID: "300"}); err != nil {
 		t.Fatal(err)
 	}

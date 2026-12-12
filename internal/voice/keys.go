@@ -204,6 +204,7 @@ const (
 	KeyRoleMenuRestricted Key = "rolemenus.restricted"
 	KeyRoleMenuRefused    Key = "rolemenus.refused"
 	KeyRoleMenuSlow       Key = "rolemenus.slow"
+	KeyRoleMenuWelcome    Key = "rolemenus.welcome"
 )
 
 // Register is how much personality a surface gets.
@@ -619,23 +620,23 @@ var specs = map[Key]spec{
 		maxLen:   maxEmbedDescription,
 		fallback: "there's a recap from a moment ago, so here's that one",
 	},
-	KeyRecapOff:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "recaps are off in this server. an admin can turn them on at /recap settings"},
-	KeyRecapWriting:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i'm already writing one. it'll be up in a minute"},
-	KeyRecapNotHere:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i couldn't find this channel, so i can't tell who would read a recap here"},
-	KeyRecapUnavailable: {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no ai budget left for a recap today, or no key on /aimod settings"},
-	KeyRecapFailed:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i couldn't write one just now. try again in a while"},
-	KeyRecapOptedOut:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "done. i'll leave your messages out of recaps from now on"},
-	KeyRecapOptedIn:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're back in. your messages can go into recaps again"},
-	KeyRecapLimit:       {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you asked for one a little while ago. give it a bit before the next"},
-	KeyRecapCantRead:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "discord isn't sending me message content, so there's nothing i can recap"},
-	KeyRecapThanks:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "noted, thanks. it helps the next one"},
-	KeyRecapNotVotable:  {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i can't take a vote on that one anymore. it's too old, or it isn't a recap"},
-	KeyZipUnzipped:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're out of the bag and your roles are back"},
-	KeyZipNotZipped:     {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're not in a bag i can open"},
-	KeyZipNudge:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're in the ziploc bag. type /unzip to get your roles back"},
-	KeyZipStaffBag:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're in the server's own bag, which staff closed. that one's theirs to open"},
-	KeyZipBusy:          {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i'm already letting you out. give it a moment"},
-	KeyZipOff:           {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no rezippening in this server"},
+	KeyRecapOff:           {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "recaps are off in this server. an admin can turn them on at /recap settings"},
+	KeyRecapWriting:       {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i'm already writing one. it'll be up in a minute"},
+	KeyRecapNotHere:       {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i couldn't find this channel, so i can't tell who would read a recap here"},
+	KeyRecapUnavailable:   {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no ai budget left for a recap today, or no key on /aimod settings"},
+	KeyRecapFailed:        {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i couldn't write one just now. try again in a while"},
+	KeyRecapOptedOut:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "done. i'll leave your messages out of recaps from now on"},
+	KeyRecapOptedIn:       {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're back in. your messages can go into recaps again"},
+	KeyRecapLimit:         {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you asked for one a little while ago. give it a bit before the next"},
+	KeyRecapCantRead:      {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "discord isn't sending me message content, so there's nothing i can recap"},
+	KeyRecapThanks:        {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "noted, thanks. it helps the next one"},
+	KeyRecapNotVotable:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i can't take a vote on that one anymore. it's too old, or it isn't a recap"},
+	KeyZipUnzipped:        {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're out of the bag and your roles are back"},
+	KeyZipNotZipped:       {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're not in a bag i can open"},
+	KeyZipNudge:           {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're in the ziploc bag. type /unzip to get your roles back"},
+	KeyZipStaffBag:        {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "you're in the server's own bag, which staff closed. that one's theirs to open"},
+	KeyZipBusy:            {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "i'm already letting you out. give it a moment"},
+	KeyZipOff:             {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "there's no rezippening in this server"},
 	KeyRoleMenuChanged:    {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "done. here's what changed"},
 	KeyRoleMenuUnchanged:  {register: RegisterPlayful, maxLen: maxEmbedDescription, fallback: "nothing to change: you already have that"},
 	KeyRoleMenuRestricted: {register: RegisterPlain, maxLen: maxEmbedDescription, fallback: "your roles are on hold right now, so i can't change them. they come back as they were"},
@@ -652,6 +653,12 @@ var specs = map[Key]spec{
 		required: []string{"roles"},
 		maxLen:   maxEmbedDescription,
 		fallback: "that one needs {roles} first",
+	},
+	KeyRoleMenuWelcome: {
+		register: RegisterPlayful,
+		required: []string{"menu"},
+		maxLen:   maxEmbedDescription,
+		fallback: "welcome in. pick yours from {menu} whenever you're ready",
 	},
 	KeyRoleMenuFull: {
 		register: RegisterPlayful,
