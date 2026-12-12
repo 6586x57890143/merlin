@@ -122,11 +122,20 @@ func TestAnEditDiscordRefusesIsUndone(t *testing.T) {
 	r := newRig(t)
 	m := r.menu(t, "colours", colours())
 	_ = r.store.SetPosted(ctx, guild, m.ID, "300", "700")
-	r.ops.refuse = errors.New("invalid emoji")
+	r.ops.refuse = restErr(50035) // Invalid Form Body: the card itself
 	ix, wire := paneltest.IxSubmit(t, op, formPrefix+"text:"+id(m), map[string]string{fName: "colours", fTitle: "New title"})
 	r.p.handleForm(ctx, ix, formPrefix+"text:"+id(m))
 	got, _ := r.p.stored(ctx, guild, m.ID)
 	if got.Title != "colours" || !strings.Contains(wire.All(), "Discord refused the card") {
+		t.Fatalf("title %q\n%s", got.Title, wire.All())
+	}
+
+	// Anything else (merlin lost the channel) keeps the edit.
+	r.ops.refuse = errors.New("missing access")
+	ix, wire = paneltest.IxSubmit(t, op, formPrefix+"text:"+id(m), map[string]string{fName: "colours", fTitle: "New title"})
+	r.p.handleForm(ctx, ix, formPrefix+"text:"+id(m))
+	got, _ = r.p.stored(ctx, guild, m.ID)
+	if got.Title != "New title" || !strings.Contains(wire.All(), "could not be updated") {
 		t.Fatalf("title %q\n%s", got.Title, wire.All())
 	}
 }
@@ -398,4 +407,3 @@ func TestPermsFollowWhatIsInUse(t *testing.T) {
 		t.Fatalf("%v", p)
 	}
 }
-

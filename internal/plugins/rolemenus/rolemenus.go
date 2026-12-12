@@ -80,6 +80,12 @@ type Plugin struct {
 	// pickable is core.Permissions.PickableRole, a field so tests can say
 	// which roles are fine without a gateway cache.
 	pickable func(guildID, roleID string) error
+	// authorize is core.Permissions.AuthorizeMember for the reaction path,
+	// which the router never sees. nil allows (tests without a cache).
+	authorize func(guildID string, m discord.Member, spec core.PermSpec) error
+	// seeded is, per menu, the message and emoji last seeded in full, so a
+	// redraw that changes no emoji adds no reactions.
+	seeded map[int64]string
 	// fetch reads a banner upload from Discord's CDN, bounded.
 	fetch func(ctx context.Context, url string) ([]byte, error)
 
@@ -112,6 +118,7 @@ func New(store Store, ops func(guildID string) Ops, settings Settings, sentences
 		byMessage: map[snowflake.ID]int64{},
 		hash:      maphash.MakeSeed(),
 		throttle:  map[string]*bucket{},
+		seeded:    map[int64]string{},
 	}
 }
 
@@ -124,6 +131,9 @@ func (p *Plugin) Init(deps core.Deps) error {
 	p.botID = deps.BotID
 	if p.pickable == nil && deps.Perms != nil {
 		p.pickable = deps.Perms.PickableRole
+	}
+	if p.authorize == nil && deps.Perms != nil {
+		p.authorize = deps.Perms.AuthorizeMember
 	}
 	p.registerCommands()
 	return nil

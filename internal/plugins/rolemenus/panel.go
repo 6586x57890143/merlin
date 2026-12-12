@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/disgoorg/disgo/rest"
+
 	"github.com/disgoorg/disgo/discord"
 
 	"github.com/6586x57890143/merlin/internal/core"
@@ -29,6 +31,8 @@ const (
 	maxMenus = 25
 	// maxListed is how many options a menu page lists before "and N more".
 	maxListed = 25
+	// maxListChars is the option list's share of the panel's text.
+	maxListChars = 2000
 )
 
 var (
@@ -314,9 +318,12 @@ func optionList(m Menu) string {
 		return "No options yet: add one, then post the card."
 	}
 	var lines []string
+	size := 0
 	for n, o := range m.Options {
-		if n == maxListed {
-			lines = append(lines, fmt.Sprintf("-# and %d more", len(m.Options)-maxListed))
+		// Bounded by length as well as count: 25 long labels with five
+		// roles each would take the panel past Discord's 4000 characters.
+		if n == maxListed || size > maxListChars {
+			lines = append(lines, fmt.Sprintf("-# and %d more", len(m.Options)-n))
 			break
 		}
 		line := fmt.Sprintf("%d. %s**%s** gives %s", n+1, or(o.Emoji+" ", ""), o.Label, core.MentionRoles(o.RoleIDs))
@@ -324,6 +331,7 @@ func optionList(m Menu) string {
 			line += ", needs " + core.MentionRole(o.Requires)
 		}
 		lines = append(lines, line)
+		size += len(line) + 1
 	}
 	return strings.Join(lines, "\n")
 }
@@ -392,8 +400,12 @@ func (p *Plugin) handleSet(ctx context.Context, ix *core.Ix, customID string) {
 		next, _ := strconv.ParseInt(ix.FirstValue(), 10, 64)
 		note = p.edit(ctx, ix, id, "next", func(m *Menu) error {
 			if next != 0 {
-				if _, ok := p.menu(ctx, ix.GuildID, next); !ok || next == m.ID {
+				n, ok := p.menu(ctx, ix.GuildID, next)
+				if !ok || next == m.ID {
 					return errors.New("that menu is gone")
+				}
+				if n.Style == StyleReactions {
+					return errors.New("a reaction menu can't come next: its private copy has nothing to react on")
 				}
 			}
 			m.Next = next
@@ -488,13 +500,18 @@ func (p *Plugin) edit(ctx context.Context, ix *core.Ix, id int64, what string, c
 		return "✗ Could not save: " + err.Error()
 	}
 	p.reloadLogged(ctx, ix.GuildID)
-	if err := p.redraw(ctx, saved); err != nil {
+	if err := p.redraw(ctx, saved); err != nil && rest.IsJSONErrorCode(err, rest.JSONErrorCodeInvalidFormBody) {
 		before.Version = saved.Version
 		if _, rerr := p.store.SaveMenu(ctx, before); rerr != nil {
 			p.log.Error("rolemenus: undo refused edit", "menu", id, "err", rerr)
 		}
 		p.reloadLogged(ctx, ix.GuildID)
 		return "✗ Discord refused the card (" + err.Error() + "), so nothing changed."
+	} else if err != nil {
+		// Anything but a refusal of the card itself (lost access to the
+		// channel, an outage) keeps the edit: the next redraw catches up.
+		p.auditConfig(ctx, ix, "rolemenus.configured", "menu="+quote(saved.Name)+" changed="+quote(what))
+		return "✓ Saved, but the card could not be updated (" + err.Error() + "). Redraw it once that is fixed."
 	}
 	p.auditConfig(ctx, ix, "rolemenus.configured", "menu="+quote(saved.Name)+" changed="+quote(what))
 	if !saved.Posted() {

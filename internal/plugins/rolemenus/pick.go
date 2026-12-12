@@ -67,11 +67,12 @@ func (p *Plugin) apply(ctx context.Context, r pick) outcome {
 		}
 	}
 	m := r.menu
-	if len(m.Requires) > 0 && !holdsAny(r.roles, m.Requires) {
-		return outcome{key: voice.KeyRoleMenuNeeds, vars: map[string]string{"roles": mentionsOr(m.Requires)}}
-	}
-
 	has := func(o Option) bool { return holdsAll(r.roles, o.RoleIDs) }
+	// otherHeld is a one-of member holding a second option besides o: what
+	// a swap that failed half way leaves behind.
+	otherHeld := func(o Option) bool {
+		return slices.ContainsFunc(m.Options, func(x Option) bool { return x.Key != o.Key && holdsAny(r.roles, x.RoleIDs) })
+	}
 	var adds, drops []Option
 	for _, key := range r.keys {
 		o, ok := m.Option(key)
@@ -79,6 +80,11 @@ func (p *Plugin) apply(ctx context.Context, r pick) outcome {
 			continue // a stale card naming an option since removed
 		}
 		switch {
+		case m.Mode == ModeOne && r.how != howRemove && has(o) && otherHeld(o):
+			// Picking the one already held while holding another finishes
+			// the swap instead of leaving: the retry after a half-failed
+			// switch must not take away the new faction.
+			adds = append(adds, o)
 		case r.how == howAdd || (r.how == howToggle && !has(o)):
 			if !has(o) {
 				adds = append(adds, o)
@@ -89,6 +95,11 @@ func (p *Plugin) apply(ctx context.Context, r pick) outcome {
 	}
 	if m.Mode == ModeOne && len(adds) > 1 {
 		adds = adds[:1]
+	}
+	// The menu's requirement gates adding only: a member who lost it can
+	// still take the menu's roles off.
+	if len(adds) > 0 && len(m.Requires) > 0 && !holdsAny(r.roles, m.Requires) {
+		return outcome{key: voice.KeyRoleMenuNeeds, vars: map[string]string{"roles": mentionsOr(m.Requires)}}
 	}
 	for _, o := range adds {
 		if o.Requires != "" && !slices.Contains(r.roles, o.Requires) {
@@ -116,7 +127,9 @@ func (p *Plugin) apply(ctx context.Context, r pick) outcome {
 			// A row left empty by leaving still holds the time of the last
 			// pick, so leaving and picking again, the same option or
 			// another, waits out the same window: leaving never resets it.
-			if cd := m.Cooldown(); cd > 0 && hasLast && !last.Adopted && last.OptionKey != adds[0].Key {
+			// Finishing a swap already half made (the option is held) is
+			// not a new switch either.
+			if cd := m.Cooldown(); cd > 0 && hasLast && !last.Adopted && last.OptionKey != adds[0].Key && !has(adds[0]) {
 				if until := last.PickedAt.Add(cd); p.now().Before(until) {
 					return outcome{key: voice.KeyRoleMenuCooldown, vars: map[string]string{"when": fmt.Sprintf("<t:%d:R>", until.Unix())}}
 				}
@@ -227,7 +240,10 @@ func (p *Plugin) recordPick(ctx context.Context, r pick, adds, drops []Option, l
 	if len(drops) > 0 {
 		fields = append(fields, "from="+quote(labels(drops)))
 	}
-	if err := p.audit.Record(ctx, r.guildID, r.userID, action, "", strings.Join(fields, " ")); err != nil {
+	// Recorded as merlin's, naming the member: runs of one actor batch into
+	// one card, so a crowd joining after an announcement is a handful of
+	// cards rather than one each.
+	if err := p.audit.Record(ctx, r.guildID, core.ActorSystem, action, "", strings.Join(fields, " ")); err != nil {
 		p.log.Error("rolemenus: audit pick", "guild", r.guildID, "err", err)
 	}
 }

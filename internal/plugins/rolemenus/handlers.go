@@ -28,18 +28,28 @@ func (p *Plugin) handlePick(ctx context.Context, ix *core.Ix, customID string) {
 		ix.Tell("✗ This menu is gone. An admin may have deleted it.")
 		return
 	}
-	keys := []string{rest}
-	if strings.HasPrefix(rest, "s") && m.Style == StyleDropdown {
+	keys, h := []string{rest}, howToggle
+	switch {
+	case rest == clearKey:
+		// "Remove mine": a dropdown cannot be picked twice in a row (the
+		// client shows the last pick and sends nothing for it again), so
+		// taking a role back off has its own button.
+		keys, h = nil, howRemove
+		for _, o := range m.Options {
+			keys = append(keys, o.Key)
+		}
+	case strings.HasPrefix(rest, "s") && m.Style == StyleDropdown:
 		keys = ix.Values()
 	}
-	o := p.apply(ctx, pick{guildID: ix.GuildID, userID: ix.UserID, roles: core.IDStrings(member.RoleIDs), menu: m, keys: keys, how: howToggle})
+	o := p.apply(ctx, pick{guildID: ix.GuildID, userID: ix.UserID, roles: core.IDStrings(member.RoleIDs), menu: m, keys: keys, how: h})
 	text := p.answer(ctx, ix.GuildID, o)
 	if o.refused() || m.Next == 0 {
 		_ = ix.RespondText(text)
 		return
 	}
 	next, ok := p.menu(ctx, ix.GuildID, m.Next)
-	if !ok || next.ID == m.ID {
+	// A reaction menu's private copy has nothing to react on.
+	if !ok || next.ID == m.ID || next.Style == StyleReactions {
 		_ = ix.RespondText(text)
 		return
 	}
@@ -91,17 +101,26 @@ func (p *Plugin) react(ctx context.Context, guildID, channelID, messageID, userI
 	if member.User.Bot {
 		return
 	}
-	out := p.apply(ctx, pick{guildID: g, userID: userID.String(), roles: core.IDStrings(member.RoleIDs), menu: m, keys: []string{o.Key}, how: h})
 	ops := p.ops(g)
 	unreact := func(emoji string) {
 		if err := ops.RemoveUserReaction(channelID, messageID, emoji, userID); err != nil && !core.IsUnknownResource(err) {
 			p.log.Info("rolemenus: take back reaction", "menu", m.ID, "err", err)
 		}
 	}
+	// The deny list the router applies to clicks, applied by hand.
+	if p.authorize != nil {
+		if err := p.authorize(g, *member, pickSpec); err != nil {
+			if h == howAdd {
+				unreact(reactionKey(o.Emoji))
+			}
+			return
+		}
+	}
+	out := p.apply(ctx, pick{guildID: g, userID: userID.String(), roles: core.IDStrings(member.RoleIDs), menu: m, keys: []string{o.Key}, how: h})
 	switch {
 	case h == howAdd && (out.refused() || out.err != nil):
 		// The reaction says the member holds it; they don't, so it goes.
-		unreact(key)
+		unreact(reactionKey(o.Emoji))
 	case h == howAdd:
 		// A one-of swap: the reactions for what was taken out go too.
 		for _, left := range out.left {

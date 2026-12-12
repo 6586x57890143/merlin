@@ -448,16 +448,20 @@ func (o *GuildOps) AddPickedRole(guildID, userID, roleID snowflake.ID) error {
 		return err
 	}
 	return gatedErrDetail(o, opMemberRolePick, userID, "add role="+roleID.String(), func() error {
-		return o.guard.rest.AddMemberRole(guildID, userID, roleID)
+		return o.guard.rest.AddMemberRole(guildID, userID, roleID, rest.WithReason(pickReason))
 	})
 }
+
+// pickReason is what Discord's own audit log says for a self-serve role,
+// since merlin's audit records only one-of moves.
+const pickReason = "picked from a role menu"
 
 func (o *GuildOps) RemovePickedRole(guildID, userID, roleID snowflake.ID) error {
 	if err := known(guildID, userID, roleID); err != nil {
 		return err
 	}
 	return gatedErrDetail(o, opMemberRolePick, userID, "remove role="+roleID.String(), func() error {
-		return o.guard.rest.RemoveMemberRole(guildID, userID, roleID)
+		return o.guard.rest.RemoveMemberRole(guildID, userID, roleID, rest.WithReason(pickReason))
 	})
 }
 

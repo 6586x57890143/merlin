@@ -321,10 +321,11 @@ CI (`.github/workflows/ci.yml`): vet, lint, race tests, govulncheck, gitleaks, D
 - CustomIDs carry menu ID and option **key**, never the message; keys are never reused (`LastKey`). A CustomID naming another guild's menu finds nothing.
 - `one` menus keep `rolemenu_picks`: leaving keeps the row's time, so leaving never resets the cooldown; adopted rows switch freely.
 - Picks use their own guard budget (`AddPickedRole`, `member.role.pick`), never jail's.
-- Every edit is validated against Discord's limits (`validate`, `fits`) before saving; a card Discord refuses on redraw **undoes the edit**. A card deleted in Discord is forgotten, not an error.
+- Every edit is validated against Discord's limits (`validate`, `fits`) before saving; a card Discord refuses as invalid (50035) on redraw **undoes the edit**; any other redraw failure keeps it. A card deleted in Discord is forgotten, not an error.
+- Dropdown cards carry a remove button (`clearKey`, "Leave" on `one`): a select can't be picked twice in a row. Picking the held option while holding another finishes a half-failed swap. A menu's requirement gates adding only. Chains never lead to a reaction menu.
 - Banners are re-encoded with the stdlib (`cleanBanner`), stripping metadata; GIFs keep their frames.
-- Reactions: `GUILD_MESSAGE_REACTIONS` (not privileged); one map read on `byMessage` before anything. A refused reaction is taken back; a `one` swap takes back the old one.
-- Member picks are not audited one by one; `one` joins, switches and leaves are, and every config change is.
+- Reactions: `GUILD_MESSAGE_REACTIONS` (not privileged); one map read on `byMessage` before anything; **the deny list by hand** (`AuthorizeMember`), since the router never sees them. Matched by custom emoji ID or by unicode without U+FE0F (`matchKey`). Seeded only when the emoji set changed (`seeded`). A refused reaction is taken back; a `one` swap takes back the old one.
+- Member picks are not audited one by one (Discord's audit log gets `pickReason`); `one` joins, switches and leaves are, as `ActorSystem` so they batch, and every config change is.
 
 ### Security model (spec.MD §4)
 

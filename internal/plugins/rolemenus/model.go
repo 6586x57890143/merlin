@@ -267,6 +267,10 @@ func parseEmoji(s string) (discord.ComponentEmoji, error) {
 	if s == "" || utf8.RuneCountInString(s) > 10 {
 		return discord.ComponentEmoji{}, errors.New("that is not one emoji")
 	}
+	// Every emoji has a character past ASCII; "1" or "!!" are not emoji.
+	if !strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return discord.ComponentEmoji{}, errors.New("that is not one emoji: paste the emoji itself, or a custom one as <:name:id>")
+	}
 	for _, r := range s {
 		if unicode.IsLetter(r) || unicode.IsSpace(r) || r == '<' || r == '>' || r == ':' {
 			return discord.ComponentEmoji{}, errors.New("that is not one emoji: paste the emoji itself, or a custom one as <:name:id>")
@@ -288,14 +292,28 @@ func reactionKey(s string) string {
 	return e.Name
 }
 
-// eventReactionKey is reactionKey for an emoji as a reaction event carries
-// it.
+// matchKey is what identifies an emoji when a reaction comes in: a custom
+// emoji's ID alone (renaming it must not break the menu), a unicode one
+// without its variation selector (clients send "❤" and "❤️"
+// alike).
+func matchKey(s string) string {
+	e, err := parseEmoji(s)
+	if err != nil {
+		return s
+	}
+	if e.ID != 0 {
+		return e.ID.String()
+	}
+	return strings.ReplaceAll(e.Name, "️", "")
+}
+
+// eventReactionKey is matchKey for an emoji as a reaction event carries it.
 func eventReactionKey(e discord.PartialEmoji) string {
 	switch {
-	case e.ID != nil && e.Name != nil:
-		return *e.Name + ":" + e.ID.String()
+	case e.ID != nil:
+		return e.ID.String()
 	case e.Name != nil:
-		return *e.Name
+		return strings.ReplaceAll(*e.Name, "️", "")
 	}
 	return ""
 }
@@ -303,7 +321,7 @@ func eventReactionKey(e discord.PartialEmoji) string {
 // optionByReaction is the option a reaction picks.
 func (s Spec) optionByReaction(key string) (Option, bool) {
 	for _, o := range s.Options {
-		if o.Emoji != "" && reactionKey(o.Emoji) == key {
+		if o.Emoji != "" && matchKey(o.Emoji) == key {
 			return o, true
 		}
 	}

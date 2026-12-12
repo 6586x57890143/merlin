@@ -74,10 +74,18 @@ func card(m Menu, bannerURL string) discord.ContainerComponent {
 			}
 			sel := discord.StringSelectMenuComponent{CustomID: pickID(m.ID, "s"+strconv.Itoa(i)), Placeholder: placeholder(m, i), Options: opts}
 			if m.Mode != ModeOne {
-				one := 1
-				sel.MinValues, sel.MaxValues = &one, len(opts)
+				one, most := 1, len(opts)
+				if m.MaxPicks > 0 {
+					most = min(most, m.MaxPicks)
+				}
+				sel.MinValues, sel.MaxValues = &one, most
 			}
 			parts = append(parts, discord.ActionRowComponent{Components: []discord.InteractiveComponent{sel}})
+		}
+		if m.Mode != ModeAddOnly && len(m.Options) > 0 {
+			parts = append(parts, discord.ActionRowComponent{Components: []discord.InteractiveComponent{
+				discord.ButtonComponent{Label: clearLabel(m), Style: discord.ButtonStyleSecondary, CustomID: pickID(m.ID, clearKey)},
+			}})
 		}
 	default:
 		for i := 0; i*5 < len(m.Options); i++ {
@@ -92,6 +100,17 @@ func card(m Menu, bannerURL string) discord.ContainerComponent {
 		parts = append(parts, discord.TextDisplayComponent{Content: "-# " + hint})
 	}
 	return discord.ContainerComponent{AccentColor: m.Color, Components: parts}
+}
+
+// clearKey is the dropdown card's "remove mine" button: never an option
+// key ("o"+n) nor a select's ("s"+n).
+const clearKey = "x"
+
+func clearLabel(m Menu) string {
+	if m.Mode == ModeOne {
+		return "Leave"
+	}
+	return "Remove mine"
 }
 
 func emojiOf(o Option) *discord.ComponentEmoji {
@@ -133,9 +152,12 @@ func hint(m Menu) string {
 	case ModeAddOnly:
 		parts = append(parts, "Roles picked here are yours to keep.")
 	default:
-		if m.Style == StyleReactions {
+		switch m.Style {
+		case StyleReactions:
 			parts = append(parts, "React to get a role; remove your reaction to give it back.")
-		} else {
+		case StyleDropdown:
+			parts = append(parts, "Pick again to take a role back off, or remove them all below.")
+		default:
 			parts = append(parts, "Pick again to take a role back off.")
 		}
 		if m.MaxPicks > 0 {
@@ -254,18 +276,35 @@ func (p *Plugin) redraw(ctx context.Context, m Menu) error {
 	return nil
 }
 
-// seedReactions adds a reaction menu's emoji to its card, best effort: a member
-// can still add the reaction themselves.
-//
-// ponytail: re-adds every emoji on each redraw (Discord ignores repeats);
-// diff against the message's reactions if the reaction budget ever bites.
+// seedReactions adds a reaction menu's emoji to its card, best effort: a
+// member can still add the reaction themselves. One emoji Discord refuses
+// does not stop the rest. A card whose emoji were all seeded already is
+// left alone, so redraws for text edits cost no reactions; after a restart
+// the first redraw seeds again (Discord ignores repeats).
 func (p *Plugin) seedReactions(m Menu, channelID, messageID string) {
+	keys := []string{messageID}
+	for _, o := range m.Options {
+		keys = append(keys, reactionKey(o.Emoji))
+	}
+	sig := strings.Join(keys, "|")
+	p.mu.Lock()
+	done := p.seeded[m.ID] == sig
+	p.mu.Unlock()
+	if done {
+		return
+	}
 	ops := p.ops(m.GuildID)
+	failed := false
 	for _, o := range m.Options {
 		if err := ops.AddReaction(core.ID(channelID), core.ID(messageID), reactionKey(o.Emoji)); err != nil {
 			p.log.Info("rolemenus: seed reaction", "menu", m.ID, "emoji", o.Emoji, "err", err)
-			return
+			failed = true
 		}
+	}
+	if !failed {
+		p.mu.Lock()
+		p.seeded[m.ID] = sig
+		p.mu.Unlock()
 	}
 }
 

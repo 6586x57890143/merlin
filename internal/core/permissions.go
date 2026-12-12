@@ -174,6 +174,19 @@ func NewPermissions(state cache.Caches, settings GuildAuthData, bootstrap ...str
 //     ours.
 //  3. Allow: independent of tier, so a specific role/user can be granted
 //     exactly one action without becoming a full mod or admin.
+// AuthorizeMember is Authorize for a member met outside an interaction: a
+// reaction on a role menu, which the router never sees, still answers to
+// the guild's deny and allow lists for the action.
+func (p *Permissions) AuthorizeMember(guildID string, m discord.Member, spec PermSpec) error {
+	if m.User.ID == 0 {
+		return ErrForbidden{Reason: "member has no user identity"}
+	}
+	// The Administrator bit is left out: a reaction carries no resolved
+	// permissions, and only tiers above public ever read it.
+	who := &invoker{userID: m.User.ID.String(), roles: IDStrings(m.RoleIDs)}
+	return p.authorize(guildID, who, spec)
+}
+
 func (p *Permissions) Authorize(ix *Ix, spec PermSpec) error {
 	var who *invoker
 	if m := ix.Member(); m != nil {
