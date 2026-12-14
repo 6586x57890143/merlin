@@ -541,7 +541,7 @@ func (p *Plugin) syncZipCopy(ctx context.Context, guildID string, mirror bool) (
 		// Only what an ordinary member could hold: whoever picks the source
 		// role, /zip is a mod's command, and a copy of a role carrying
 		// Administrator or Manage Roles would let a mod hand those out.
-		perms := src.Permissions & zipSafePerms
+		perms := zipCopyPerms(src.Permissions)
 		name := zipCopyName(src.Name)
 		made, err := ops.CreateRole(core.ID(guildID), discord.RoleCreate{
 			Name: name, Color: src.Color, Hoist: src.Hoist, Permissions: &perms,
@@ -565,7 +565,7 @@ func (p *Plugin) syncZipCopy(ctx context.Context, guildID string, mirror bool) (
 	if mirror {
 		// Keep the copy in step with the role it copies, which may have been
 		// edited or swapped for another on the panel since it was made.
-		name, perms := zipCopyName(src.Name), src.Permissions&zipSafePerms
+		name, perms := zipCopyName(src.Name), zipCopyPerms(src.Permissions)
 		if cp.Name != name || cp.Color != src.Color || cp.Hoist != src.Hoist || cp.Permissions != perms {
 			hoist, color := src.Hoist, src.Color
 			if _, err := ops.UpdateRole(core.ID(guildID), cp.ID, discord.RoleUpdate{Name: &name, Color: &color, Hoist: &hoist, Permissions: &perms}); err != nil {
@@ -595,9 +595,10 @@ func (p *Plugin) mirrorOverwrites(guildID, sourceID, copyID string) (changed int
 		cp := findOverwrite(ch, copyID, discord.PermissionOverwriteTypeRole)
 		// Denies copy as they are; allows only what an ordinary member could
 		// hold, for the same reason as the copy's guild permissions.
-		var allow discord.Permissions
+		// Never a deny on slash commands: the bag's way out is /unzip.
+		var allow, deny discord.Permissions
 		if src != nil {
-			allow = src.Allow & zipSafePerms
+			allow, deny = src.Allow&zipSafePerms, src.Deny&^discord.PermissionUseApplicationCommands
 		}
 		var werr error
 		switch {
@@ -605,10 +606,10 @@ func (p *Plugin) mirrorOverwrites(guildID, sourceID, copyID string) (changed int
 			continue
 		case src == nil:
 			werr = ops.DeletePermissionOverwrite(ch.ID(), core.ID(copyID))
-		case cp != nil && cp.Allow == allow && cp.Deny == src.Deny:
+		case cp != nil && cp.Allow == allow && cp.Deny == deny:
 			continue
 		default:
-			werr = setOverwrite(ops, ch.ID(), core.ID(copyID), discord.PermissionOverwriteTypeRole, allow, src.Deny)
+			werr = setOverwrite(ops, ch.ID(), core.ID(copyID), discord.PermissionOverwriteTypeRole, allow, deny)
 		}
 		if werr != nil {
 			p.log.Error("roles: zip: mirror overwrite", "guild", guildID, "channel", ch.ID(), "err", werr)
@@ -630,6 +631,15 @@ func zipCopyName(name string) string {
 		name = string(r[:100])
 	}
 	return name
+}
+
+// zipCopyPerms is the bag's guild permissions for a source role holding
+// src: what is safe of it, plus Use Application Commands whatever the
+// source says. A bagged member holds the copy and nothing else, so on a
+// server whose @everyone can't run commands, a copy without it would leave
+// them no way to /unzip.
+func zipCopyPerms(src discord.Permissions) discord.Permissions {
+	return src&zipSafePerms | discord.PermissionUseApplicationCommands
 }
 
 // zipSafePerms is every guild permission the bag's copy may carry: the

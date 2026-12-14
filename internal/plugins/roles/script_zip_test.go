@@ -504,7 +504,7 @@ func TestZipCopyCarriesNoModeration(t *testing.T) {
 	}
 	roles, _ := ops.GetRoles(core.ID(zg))
 	cp := findRole(roles, copyID)
-	if cp.Permissions != discord.PermissionViewChannel {
+	if cp.Permissions != discord.PermissionViewChannel|discord.PermissionUseApplicationCommands {
 		t.Fatalf("copy permissions %v", cp.Permissions)
 	}
 	if n := len([]rune(cp.Name)); n != 100 || !utf8.ValidString(cp.Name) {
@@ -720,11 +720,12 @@ func TestUnzipGuardHoldsUnderTheClaim(t *testing.T) {
 }
 
 // TestMirrorMasksModerationAllows: a channel allow the source carries that
-// moderates is not copied onto the bag; its denies are.
+// moderates is not copied onto the bag; its denies are, except one on slash
+// commands, which would shut the way out.
 func TestMirrorMasksModerationAllows(t *testing.T) {
 	p, ops, _, _, _, _, _, _ := zipFixture(t)
 	ops.channel[zipRoom].PermissionOverwrites[0].Allow |= discord.PermissionManageMessages | discord.PermissionManageChannels
-	ops.channel[zipRoom].PermissionOverwrites[0].Deny = discord.PermissionAttachFiles
+	ops.channel[zipRoom].PermissionOverwrites[0].Deny = discord.PermissionAttachFiles | discord.PermissionUseApplicationCommands
 	copyID, err := p.syncZipCopy(context.Background(), zg, true)
 	if err != nil {
 		t.Fatal(err)
@@ -750,7 +751,7 @@ func TestCopyFollowsTheSource(t *testing.T) {
 	}
 	roles, _ := ops.GetRoles(core.ID(zg))
 	cp := findRole(roles, copyID)
-	if cp.Name != "The Freezer (auto)" || cp.Color != 0x123456 || cp.Permissions != discord.PermissionViewChannel {
+	if cp.Name != "The Freezer (auto)" || cp.Color != 0x123456 || cp.Permissions != discord.PermissionViewChannel|discord.PermissionUseApplicationCommands {
 		t.Fatalf("copy %+v", cp)
 	}
 }
