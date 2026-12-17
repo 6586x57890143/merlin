@@ -26,7 +26,8 @@ how to read the messages:
 
 for each highlight you get what the recap says and the messages it cites, with the ones around them. for every statement in it:
 - find the line that shows it. if no line shows it, drop the statement. never add anything the lines don't show.
-- check who: the person said to have said or done it must be the author of that line. if it was someone else, put the right person.
+- check who: the person said to have said or done it must be the author of that line. if a line plainly shows someone else did it, put that person. if the lines don't show who, drop the statement: never move it to whoever is nearby.
+- someone the room talks about who is not in the people list is written by that name, plainly, without braces.
 - check what: a joke, bait or irony is told as one, a claim as who made it, never as fact. a question is not an answer.
 - check links: "led to", "in response", "replied" and "then" between two things need a line that answers or mentions the other. without one, drop the link and tell them apart.
 - check whose: "your server", "my clip" belong to whoever the line is spoken to or by, not to whoever is named nearby.
@@ -62,8 +63,10 @@ func checkSummary(written, r recap, ran bool) string {
 }
 
 // checkContext is how many sent lines either side of a cited one the check
-// is shown, from the same conversation.
-const checkContext = 2
+// is shown, from the same conversation. Two was too few in a channel
+// holding several conversations at once: the check "corrected" names from
+// lines of a different one.
+const checkContext = 4
 
 // check asks for text, a writer's answer, to be held to what it cites. Any
 // failure is the answer as written: the check makes a recap better, never
@@ -81,6 +84,18 @@ func (p *Plugin) check(ctx context.Context, guildID string, o *outcome, pk packe
 		p.log.Info("recaps: check failed", "guild", guildID, "err", err)
 		return text, false
 	}
+	// A check that kept highlights but left the headline empty (seen live)
+	// keeps the writer's headline.
+	checked := a.Text
+	var got, wrote answer
+	if json.Unmarshal([]byte(checked), &got) == nil && strings.TrimSpace(got.Headline) == "" && len(got.Highlights) > 0 &&
+		json.Unmarshal([]byte(text), &wrote) == nil {
+		got.Headline = wrote.Headline
+		if b, err := json.Marshal(got); err == nil {
+			checked = string(b)
+		}
+	}
+	a.Text = checked
 	if _, err := parse(a.Text, pk, o.plan.tier.highlights); err != nil {
 		p.log.Info("recaps: check unreadable", "guild", guildID, "err", err)
 		return text, false
@@ -97,12 +112,15 @@ func evidence(text string, pk packed) (string, bool) {
 		return "", false
 	}
 	var b strings.Builder
+	// Who is who, as the writer was told: without it a name the room uses
+	// for someone could not be matched to anyone.
+	b.WriteString("people: " + strings.Join(pk.legend, ", ") + "\n")
 	b.WriteString("the recap's headline: " + a.Headline + "\n")
 	for i, h := range a.Highlights {
 		fmt.Fprintf(&b, "\n# highlight %d\ntitle: %s\nbody: %s\nrefs: %s\nmessages:\n", i+1, h.Title, h.Body, strings.Join(h.Refs, ", "))
 		show := map[int]bool{}
 		for _, ref := range h.Refs {
-			n, ok := refNumber(strings.Trim(ref, "{} "), pk)
+			n, ok := refNumber(refOf(ref), pk)
 			if !ok {
 				continue
 			}

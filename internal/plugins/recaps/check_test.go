@@ -141,3 +141,48 @@ func TestTheLegendCarriesUsernames(t *testing.T) {
 		t.Fatalf("%s", pk.text)
 	}
 }
+
+// A ref is read however a model writes it.
+func TestRefOf(t *testing.T) {
+	for in, want := range map[string]string{"m12": "m12", "{m12}": "m12", "M12 steve": "m12", "[m3]": "m3", "7": "m7", "steve": ""} {
+		if got := refOf(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Someone a highlight names without citing is named plainly if they took
+// part in its conversation, and "someone" only if not; the headline names
+// everyone plainly. A name holding another's alias is not read again.
+func TestPeopleNearButUncitedAreNamedPlainly(t *testing.T) {
+	pk := packed{
+		users: map[string]string{"watts": "11", "baile": "12", "kelly": "13", "zed": "14"},
+		names: map[string]string{"11": "watts", "12": "baile", "13": "Kelly *Jean* zed", "14": "zed"},
+	}
+	named, near := map[string]bool{"11": true}, map[string]bool{"11": true, "12": true, "13": true}
+	got := tidyFor("{watts} shared baile's stream and {kelly} said no. {zed} too", pk, named, near, false, 200)
+	if got != `<@11> shared baile's stream and Kelly \*Jean\* zed said no. someone too` {
+		t.Fatalf("%q", got)
+	}
+	if got := tidyFor("{watts} and {baile} argued", pk, named, near, true, 200); got != "watts and baile argued" {
+		t.Fatalf("headline %q", got)
+	}
+}
+
+// A check that kept highlights but no headline keeps the writer's.
+func TestACheckWithNoHeadlineKeepsTheWriters(t *testing.T) {
+	r := newRig(t)
+	publicGuild(r)
+	r.talk(conversation(general, 30, "season")...)
+	r.engine.out = answerJSON("the writer's headline",
+		map[string]any{"title": "the patch", "body": "{user3} announced a hotfix", "refs": []string{"m4"}})
+	fixed := answerJSON("", map[string]any{"title": "the patch", "body": "{user1} said a hotfix lands on friday", "refs": []string{"m4"}})
+	r.engine.checked = &fixed
+	body := r.show(t, member).All()
+	if !strings.Contains(body, "the writer's headline") || !strings.Contains(body, "lands on friday") {
+		t.Fatalf("%s", body)
+	}
+	if !strings.Contains(r.engine.checks[0].User, "people: user1") {
+		t.Errorf("the check was not told who is who:\n%s", r.engine.checks[0].User)
+	}
+}

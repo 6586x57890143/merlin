@@ -96,6 +96,10 @@ func (p *Plugin) compose(ctx context.Context, guildID, dest string, cfg Config, 
 	// window read to the end; if it wrote highlights and none survived, the
 	// check included, or the read was cut, it is a failed recap.
 	if len(o.recap.highlights) == 0 && (o.recap.offered > 0 || written.offered > 0 || o.partial) {
+		// Counts and refs only, never a word of the recap or the chat.
+		p.log.Info("recaps: nothing postable", "guild", guildID, "ran_check", ran,
+			"written", written.offered, "written_kept", len(written.highlights), "written_unlinked", written.unlinked, "written_unread", written.unread,
+			"checked", r.offered, "checked_kept", len(r.highlights), "checked_unlinked", r.unlinked, "postable", len(o.recap.highlights))
 		return errUnusable
 	}
 	o.pk = pk

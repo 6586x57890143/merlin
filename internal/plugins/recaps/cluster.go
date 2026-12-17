@@ -160,6 +160,21 @@ type packed struct {
 	// for the check of an answer against what it cites (check.go).
 	lines map[string]string
 	to    map[string]string
+	// names are people's names as shown, by user ID, and near who took part
+	// in each conversation sent (wrote, was answered or mentioned), by its
+	// index: someone a highlight names without citing them is named plainly
+	// if they were in its conversation.
+	names map[string]string
+	near  map[int]map[string]bool
+}
+
+// shown is id's name as a reader sees it, made safe to post.
+func (pk packed) shown(id string) string {
+	n := pk.names[id]
+	if !strings.ContainsFunc(n, unicode.IsLetter) {
+		return "someone"
+	}
+	return markdown.Replace(strings.TrimSpace(spaceRe.ReplaceAllString(punctuation.Replace(n), " ")))
 }
 
 // nameAlias is how a model reads someone: their name, lowercased, in letters
@@ -200,7 +215,7 @@ var reservedAlias = regexp.MustCompile(`^(?:[um]\d+|someone|img|role)$`)
 // kept, in the order they were said.
 func pack(p plan, names map[string]string, optedOut []string) packed {
 	out := packed{users: map[string]string{}, refs: map[string]message{}, grounds: map[string][]string{}, cluster: map[string]int{},
-		lines: map[string]string{}, to: map[string]string{}}
+		lines: map[string]string{}, to: map[string]string{}, names: map[string]string{}, near: map[int]map[string]bool{}}
 	alias := map[string]string{} // user ID -> alias
 	handles := map[string]string{}
 	for _, c := range p.clusters {
@@ -216,6 +231,7 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 		}
 		a := nameAlias(name, out.users, len(alias)+1)
 		alias[id], out.users[a] = a, id
+		out.names[id] = clean(name, 32)
 		// The name as shown and the username, for a message that calls
 		// them that: "william" for someone shown as Justitsministeriet.
 		var also []string
@@ -308,6 +324,12 @@ func pack(p plan, names map[string]string, optedOut []string) packed {
 				s += " (to someone)"
 			}
 			out.grounds[a], out.lines[a] = grounds, s
+			if out.near[ci] == nil {
+				out.near[ci] = map[string]bool{}
+			}
+			for _, id := range grounds {
+				out.near[ci][id] = true
+			}
 			body.WriteString(s + "\n")
 			room -= len(s) + 1
 			out.sent += l.count
