@@ -140,10 +140,14 @@ func (p *Plugin) translate(ctx context.Context, j job) (translation, error) {
 		return translation{}, leave("the text holds a token of ours")
 	}
 	lines, self := p.engine.Context(j.guildID, j.channelID, j.messageID, j.authorID)
+	system := systemPrompt(p.engine.Policies(ctx, j.guildID))
+	if leaning(j.content) == "fa" {
+		system += latinPersian
+	}
 	var t translation
 	var verdict error
 	by, err := p.climb(ctx, j, core.Prompt{
-		System:     systemPrompt(p.engine.Policies(ctx, j.guildID)),
+		System:     system,
 		User:       userPrompt(masked, j.replyTo, lines, self),
 		SchemaName: "translation", Schema: schema,
 		MaxTokens: maxTokens, Timeout: askTimeout, Reserve: reserve,
