@@ -79,14 +79,8 @@ var functionWords = wordTable(map[string]string{
 	"cy":  `mae dw i'n ddim beth sut rydw`,
 	"ga":  `tá níl agus bhí conas cad`,
 	// Languages members write in Latin letters though their own script is
-	// another (Finglish, Hinglish): no corpus has them, so these are by hand,
-	// less every word English or another table's English already has.
-	"fa": `chera chetori chetor khoobi khubi khob khoob kheili kheyli kheily mikham mikhay mikhai mikonam mikoni
-		mikone nemidonam nemidoonam midonam midoonam daram dari hastam hasti nist nistam bashe baraye vali chon
-		inja injast oonja unja alan emruz farda dige aslan faghat hamun chikar koja kojaei mamnoon mamnun
-		khodafez azizam dadash nemikham berim biya boro bebin begoo chiye chie hichi hich kasi chand vaghan
-		vaghean dorost shode mishe nemishe kardam kardi karde goftam gofti bood boodam raftam rafti khodam
-		khodet shoma oona unha inha hamash behet behem barat baram mage ghablan badan hamishe kheyr areh salam`,
+	// another: no corpus has them, so these are by hand, less every word
+	// English already has. Persian needs more than a list (finglish.go).
 	"hi": `hai hain nahi kya kyu kyun kaise kaisa kaisi mera meri tera teri mujhe tujhe kuch bahut bohot accha acha
 		theek thik yaar haan matlab karo raha rahi rahe hoga hogi kab kaha kahan abhi sab wala wali aur lekin
 		toh bhi gaya gayi diya liya tum aap woh yeh kyunki chalo pata pta samajh bolo dekh dekho apna apni
@@ -233,7 +227,7 @@ func weigh(text, sticky string) evidence {
 	if foreignScript(text) {
 		return strong
 	}
-	var english, words, unknown int
+	var english, words, unknown, farsi, beside int
 	hits := map[string]int{}
 	seen := map[string]bool{}
 	shouting := strings.ToUpper(text) == text
@@ -249,22 +243,39 @@ func weigh(text, sticky string) evidence {
 		name := !first && !shouting && unicode.IsUpper([]rune(typed)[0])
 		acronym := !shouting && len(w) > 1 && strings.ToUpper(typed) == typed
 		first = false
+		plain := known(w)
 		if !name && !acronym && utf8.RuneCountInString(w) > 1 {
 			words++
-			if !known(w) {
+			if !plain {
 				unknown++
 			}
 		}
 		if englishWords[w] {
 			english++
-			continue
 		}
-		if name {
+		// Persian has to outnumber what is plainly English beside it, less
+		// the words the two spell alike and the slang everyone types.
+		switch {
+		case !plain && persian(w):
+			hits["fa"]++
+			if !persianLoans[fold(w)] {
+				farsi++
+			}
+		case !name && plain && !persianInEnglish[w] && !slang[w]:
+			beside++
+		}
+		if name || englishWords[w] {
 			continue
 		}
 		for _, lang := range functionWords[w] {
 			hits[lang]++
 		}
+	}
+	if farsi == 0 && sticky != "fa" {
+		delete(hits, "fa") // only what English has borrowed: eid mubarak
+	}
+	if farsi > 0 && hits["fa"] >= 3 && hits["fa"] > beside {
+		return strong
 	}
 	best := 0
 	for _, n := range hits {
@@ -281,7 +292,8 @@ func weigh(text, sticky string) evidence {
 		// Mid conversation, a word no list knows and nothing English: a
 		// one-word answer ("Zwartjoekel") is in the language it answers.
 		sticky != "" && english == 0 && words > 0 && unknown == words,
-		best >= 2 && best > english:
+		best >= 2 && best > english,
+		farsi > 0 && hits["fa"] > beside:
 		return weak
 	}
 	return none
@@ -295,8 +307,12 @@ func leaning(text string) string {
 	}
 	hits := map[string]int{}
 	for w := range strings.FieldsFuncSeq(strings.ToLower(carriers.ReplaceAllString(text, " ")), func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' }) {
-		for _, lang := range functionWords[strings.Trim(w, "'")] {
+		w = strings.Trim(w, "'")
+		for _, lang := range functionWords[w] {
 			hits[lang]++
+		}
+		if !known(w) && persian(w) {
+			hits["fa"]++
 		}
 	}
 	best := ""

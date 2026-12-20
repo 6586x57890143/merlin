@@ -880,7 +880,11 @@ A message in another language is replaced with its English, under its author's n
 
 There is no `why` command: the footer already says why.
 
-**Romanized languages are tabled by hand.** Finglish and Hinglish are how many members write Persian and Hindi or Urdu, and no corpus the tables were counted from has them, so they reached the model only as unknown words, if at all. The prompt says a language in Latin letters is still that language. A candidate the model turns down is logged at Info with its message ID, because that is where a miss is found.
+**Romanized languages are tabled by hand.** Finglish and Hinglish are how many members write Persian and Hindi or Urdu, and no corpus the tables were counted from has them, so they reached the model only as unknown words, if at all. The prompt says a language in Latin letters is still that language.
+
+**Persian outgrew its table.** Finglish has no spelling (kheili, kheyli, xeyli) and its verbs and nouns carry person, tense and owner, so 120 words as typed caught whole sentences, by their unknown words, and missed the short messages chat is made of. Words are now folded to their sound and read with their endings. Measured on the half of 1,879 sentences romanized by people (Common Voice, github.com/mmahdibarghi/finglish-dataset) that was never tuned on: the first two words of a sentence went from 30% noticed to 69%, the first three from 72% to 88%, for a handful more in 160,000 English sentences and tweets. The 9.8 million sentence corpus was left alone: it is romanized by rule, so it has none of the variety that was the problem. The model gets a hint with these messages only, because the words it trips on ("man", "to", "in", "are") are English ones.
+
+A candidate the model turns down is logged at Info with its message ID, because that is where a miss is found.
 
 **Code formatting is not code.** Everything in backticks was masked at first, so a message written entirely in a `span` was nothing but a token and was never translated. Members use backticks for the look of it. Now only a block that names its language is code; the rest is translated and the prompt keeps the backticks and leaves commands alone.
 
