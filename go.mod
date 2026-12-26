@@ -6,7 +6,7 @@ require (
 	github.com/6586x57890143/cygnet/ledger v0.7.0
 	github.com/6586x57890143/cygnet/link v0.9.0
 	github.com/6586x57890143/cygnet/support v0.1.1-0.20261029014730-6f387e4202c9
-	github.com/disgoorg/disgo v0.20.0
+	github.com/disgoorg/disgo v0.21.0
 	github.com/disgoorg/json/v2 v2.0.0
 	github.com/disgoorg/omit v1.0.0
 	github.com/disgoorg/snowflake/v2 v2.0.3
