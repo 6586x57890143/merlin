@@ -77,7 +77,7 @@ func (p *Plugin) post(ctx context.Context, c Contest, embed discord.Embed, compo
 // cannot work here: the token is minted for one member and expires, so the
 // click has to come back through Discord.
 func linkRow(slug, label string) []discord.LayoutComponent {
-	return []discord.LayoutComponent{discord.ActionRowComponent{Components: []discord.InteractiveComponent{
+	return []discord.LayoutComponent{discord.ActionRowComponent{Components: []discord.ActionRowSubComponent{
 		discord.ButtonComponent{Label: label, Style: discord.ButtonStylePrimary, CustomID: linkButtonPrefix + slug},
 	}}}
 }

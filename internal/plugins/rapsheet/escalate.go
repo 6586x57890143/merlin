@@ -250,7 +250,7 @@ func suggestionEmbed(e Entry, rec Recommendation, score float64, tipped, standin
 		return embed, nil
 	}
 	id := strconv.FormatInt(e.ID, 10)
-	return embed, []discord.LayoutComponent{discord.ActionRowComponent{Components: []discord.InteractiveComponent{
+	return embed, []discord.LayoutComponent{discord.ActionRowComponent{Components: []discord.ActionRowSubComponent{
 		discord.ButtonComponent{Label: "Apply " + recWords(rec), Style: discord.ButtonStyleDanger, CustomID: suggestApplyPrefix + id},
 		discord.ButtonComponent{Label: "Dismiss", Style: discord.ButtonStyleSecondary, CustomID: suggestDismissPrefix + id},
 	}}}

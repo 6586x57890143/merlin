@@ -275,7 +275,7 @@ func (p *Plugin) policyBody(cfg Config, bucket Bucket, can bool) []discord.Conta
 		return body
 	}
 	current := EffectiveAction(cfg.BucketActions, bucket)
-	var btns []discord.InteractiveComponent
+	var btns []discord.ActionRowSubComponent
 	for _, a := range Actions {
 		style := discord.ButtonStyleSecondary
 		if a == current {

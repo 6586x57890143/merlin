@@ -42,7 +42,7 @@ func TestSettingsPanelDisablesWhatTheViewerCannotDo(t *testing.T) {
 	}
 }
 
-func disabled(c discord.InteractiveComponent) bool {
+func disabled(c discord.ActionRowSubComponent) bool {
 	switch m := c.(type) {
 	case discord.StringSelectMenuComponent:
 		return m.Disabled

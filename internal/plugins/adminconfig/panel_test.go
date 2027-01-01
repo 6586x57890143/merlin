@@ -105,9 +105,9 @@ func clickWire(t *testing.T, user, customID string, drawn *core.Panel, values ..
 }
 
 // selects collects every select on a panel by CustomID.
-func selects(pn core.Panel) map[string]discord.InteractiveComponent { return paneltest.IxSelects(pn) }
+func selects(pn core.Panel) map[string]discord.ActionRowSubComponent { return paneltest.IxSelects(pn) }
 
-func disabled(c discord.InteractiveComponent) bool {
+func disabled(c discord.ActionRowSubComponent) bool {
 	switch m := c.(type) {
 	case discord.StringSelectMenuComponent:
 		return m.Disabled
@@ -121,7 +121,7 @@ func disabled(c discord.InteractiveComponent) bool {
 	return false
 }
 
-func options(c discord.InteractiveComponent) []discord.StringSelectMenuOption {
+func options(c discord.ActionRowSubComponent) []discord.StringSelectMenuOption {
 	if m, ok := c.(discord.StringSelectMenuComponent); ok {
 		return m.Options
 	}
