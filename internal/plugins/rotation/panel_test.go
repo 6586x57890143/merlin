@@ -191,7 +191,7 @@ func clickWire(t *testing.T, user, customID string, drawn *core.Panel, values ..
 	return paneltest.IxComponent(t, user, customID, kind, drawn, values...)
 }
 
-func disabled(c discord.InteractiveComponent) bool {
+func disabled(c discord.ActionRowSubComponent) bool {
 	switch m := c.(type) {
 	case discord.StringSelectMenuComponent:
 		return m.Disabled

@@ -161,8 +161,8 @@ func IxButtons(pn core.Panel) map[string]discord.ButtonComponent {
 	return out
 }
 
-func IxSelects(pn core.Panel) map[string]discord.InteractiveComponent {
-	out := map[string]discord.InteractiveComponent{}
+func IxSelects(pn core.Panel) map[string]discord.ActionRowSubComponent {
+	out := map[string]discord.ActionRowSubComponent{}
 	walkIx(pn, func(c discord.Component) {
 		switch m := c.(type) {
 		case discord.StringSelectMenuComponent:

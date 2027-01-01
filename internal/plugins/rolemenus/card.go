@@ -80,16 +80,16 @@ func card(m Menu, bannerURL string) discord.ContainerComponent {
 				}
 				sel.MinValues, sel.MaxValues = &one, most
 			}
-			parts = append(parts, discord.ActionRowComponent{Components: []discord.InteractiveComponent{sel}})
+			parts = append(parts, discord.ActionRowComponent{Components: []discord.ActionRowSubComponent{sel}})
 		}
 		if m.Mode != ModeAddOnly && len(m.Options) > 0 {
-			parts = append(parts, discord.ActionRowComponent{Components: []discord.InteractiveComponent{
+			parts = append(parts, discord.ActionRowComponent{Components: []discord.ActionRowSubComponent{
 				discord.ButtonComponent{Label: clearLabel(m), Style: discord.ButtonStyleSecondary, CustomID: pickID(m.ID, clearKey)},
 			}})
 		}
 	default:
 		for i := 0; i*5 < len(m.Options); i++ {
-			var row []discord.InteractiveComponent
+			var row []discord.ActionRowSubComponent
 			for _, o := range m.Options[i*5 : min(len(m.Options), (i+1)*5)] {
 				row = append(row, discord.ButtonComponent{Label: o.Label, Style: discord.ButtonStyleSecondary, CustomID: pickID(m.ID, o.Key), Emoji: emojiOf(o)})
 			}

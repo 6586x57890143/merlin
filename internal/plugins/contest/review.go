@@ -267,7 +267,7 @@ func reviewView(pending []Prize, at int) (discord.Embed, []discord.LayoutCompone
 		"merlin can't show you the code, and won't. judge the shape, the title and who sent it.",
 		fields...)
 
-	row := discord.ActionRowComponent{Components: []discord.InteractiveComponent{
+	row := discord.ActionRowComponent{Components: []discord.ActionRowSubComponent{
 		discord.ButtonComponent{Label: "Approve", Style: discord.ButtonStyleSuccess, CustomID: reviewPrefix + "approve:" + pr.ID},
 		discord.ButtonComponent{Label: "Reject", Style: discord.ButtonStyleDanger, CustomID: reviewPrefix + "reject:" + pr.ID},
 	}}

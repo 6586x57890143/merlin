@@ -2,8 +2,8 @@ package aimod
 
 import (
 	"context"
-	"strings"
 	"regexp"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -83,7 +83,7 @@ func TestEverySettingsControlAnswers(t *testing.T) {
 // formLabel finds a form field's label in a request body.
 var formLabel = regexp.MustCompile(`"type":18,"label":"([^"]*)"`)
 
-func disabled(c discord.InteractiveComponent) bool {
+func disabled(c discord.ActionRowSubComponent) bool {
 	switch m := c.(type) {
 	case discord.StringSelectMenuComponent:
 		return m.Disabled

@@ -256,7 +256,7 @@ func altNoticeEmbed(joiner *discord.User, h AltHint, context, note string, settl
 		return embed, nil
 	}
 	id := h.UserID + ":" + h.CandidateID
-	return embed, []discord.LayoutComponent{discord.ActionRowComponent{Components: []discord.InteractiveComponent{
+	return embed, []discord.LayoutComponent{discord.ActionRowComponent{Components: []discord.ActionRowSubComponent{
 		discord.ButtonComponent{Label: "Link them", Style: discord.ButtonStylePrimary, CustomID: altLinkPrefix + id},
 		discord.ButtonComponent{Label: "Dismiss", Style: discord.ButtonStyleSecondary, CustomID: altDismissPrefix + id},
 	}}}

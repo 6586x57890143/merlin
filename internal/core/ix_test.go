@@ -129,10 +129,10 @@ func TestUndecodableInteractionsAreDropped(t *testing.T) {
 
 func TestIxReadsSelectsAndForms(t *testing.T) {
 	pn := core.Panel{Color: core.ColorInfo, Title: "t", Parts: []discord.ContainerSubComponent{
-		discord.ActionRowComponent{Components: []discord.InteractiveComponent{discord.StringSelectMenuComponent{
+		discord.ActionRowComponent{Components: []discord.ActionRowSubComponent{discord.StringSelectMenuComponent{
 			CustomID: "pick", Options: []discord.StringSelectMenuOption{{Label: "a", Value: "a", Default: true}, {Label: "b", Value: "b"}},
 		}}},
-		discord.ActionRowComponent{Components: []discord.InteractiveComponent{discord.RoleSelectMenuComponent{
+		discord.ActionRowComponent{Components: []discord.ActionRowSubComponent{discord.RoleSelectMenuComponent{
 			CustomID: "roles", DefaultValues: []discord.SelectMenuDefaultValue{{Type: discord.SelectMenuDefaultValueTypeRole, ID: snowflake.ID(5)}},
 		}}},
 	}}
@@ -166,7 +166,7 @@ func names[F any](files []F, name func(F) string) []string {
 func TestBuildersDrawWhatTheyAlwaysDrew(t *testing.T) {
 	pn := core.Panel{Color: core.ColorSuccess, Title: "settings", Line: "what this is", Note: "✓ saved", Footer: "bye", Parts: []discord.ContainerSubComponent{
 		discord.TextDisplayComponent{Content: "hello"}, discord.SeparatorComponent{},
-		discord.ActionRowComponent{Components: []discord.InteractiveComponent{discord.ButtonComponent{Label: "go", Style: discord.ButtonStylePrimary, CustomID: "go"}}},
+		discord.ActionRowComponent{Components: []discord.ActionRowSubComponent{discord.ButtonComponent{Label: "go", Style: discord.ButtonStylePrimary, CustomID: "go"}}},
 	}}
 	for _, c := range []struct {
 		name string

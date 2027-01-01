@@ -23,7 +23,7 @@ const MaxSelectValues = core.MaxSelectValues
 func Text(s string) discord.TextDisplayComponent { return discord.TextDisplayComponent{Content: s} }
 
 // Row is an ActionsRow.
-func Row(c ...discord.InteractiveComponent) discord.ActionRowComponent {
+func Row(c ...discord.ActionRowSubComponent) discord.ActionRowComponent {
 	return discord.ActionRowComponent{Components: c}
 }
 
